@@ -1,0 +1,211 @@
+@import "tailwindcss";
+
+/* Multitoque: botão responde no toque, sem delay/zoom; canvas sem gesto do navegador */
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+canvas {
+  touch-action: none;
+}
+
+@layer base {
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+}
+
+.font-display-gta {
+  font-family: 'Anton', Impact, sans-serif;
+}
+
+.font-hud {
+  font-family: 'Chakra Petch', sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-stroke {
+  text-shadow:
+    -1.5px -1.5px 0 #090d12,
+     1.5px -1.5px 0 #090d12,
+    -1.5px  1.5px 0 #090d12,
+     1.5px  1.5px 0 #090d12,
+     0px    2px   6px rgba(0, 0, 0, 0.85);
+}
+
+/* HUD espaçosa (tela-espacosa): em paisagem de celular (915x412) e no
+   girado (412x915) tudo fica pequeno nos cantos e o miolo da tela livre.
+   A media query enxerga altura baixa; no girado quem manda é a classe
+   .paisagem-girado, porque o viewport continua em pé. */
+@media (max-height: 500px) {
+  .hud-toast { max-width: 200px; }
+  .hud-subtitle { width: min(340px, 42vw); bottom: 18px; }
+  .hud-job-action { bottom: 92px; }
+  .hud-house-action { bottom: 62px; }
+  .hud-vitality { padding: 4px 6px; }
+  .hud-contextual { flex-wrap: nowrap; max-width: none; }
+  .hud-contextual button { padding: 4px 8px; font-size: 9px; white-space: nowrap; }
+  .hud-cash > div:first-child { font-size: 15px; line-height: 1; }
+  .hud-keys { display: none; }
+  .hud-minimap-canvas { width: 64px; height: 64px; }
+  .hud-radio-locucao { display: none; }
+}
+.paisagem-girado .hud-toast { max-width: 200px; }
+.paisagem-girado .hud-subtitle { width: min(340px, 42vw); bottom: 18px; }
+.paisagem-girado .hud-job-action { bottom: 92px; }
+.paisagem-girado .hud-house-action { bottom: 62px; }
+.paisagem-girado .hud-vitality { padding: 4px 6px; }
+.paisagem-girado .hud-contextual { flex-wrap: nowrap; max-width: none; }
+.paisagem-girado .hud-contextual button { padding: 4px 8px; font-size: 9px; white-space: nowrap; }
+.paisagem-girado .hud-cash > div:first-child { font-size: 15px; line-height: 1; }
+.paisagem-girado .hud-keys { display: none; }
+.paisagem-girado .hud-minimap-canvas { width: 64px; height: 64px; }
+.paisagem-girado .hud-radio-locucao { display: none; }
+
+/* ===== Tela inicial (terra-brasil sem-zip): cabe inteira em paisagem
+   de celular (915x412), no girado (412x915) e no PC. Fundo pôr do sol
+   brasileiro translúcido sobre o voo 3D — nunca preto vazio. ===== */
+.title-screen {
+  background:
+    radial-gradient(ellipse 55% 70% at 81% 62%, rgba(253, 224, 71, 0.55), rgba(253, 224, 71, 0) 62%),
+    linear-gradient(180deg, rgba(37, 99, 235, 0.62) 0%, rgba(56, 189, 248, 0.52) 32%, rgba(253, 164, 175, 0.55) 58%, rgba(251, 146, 60, 0.66) 80%, rgba(250, 204, 21, 0.72) 100%);
+}
+.title-bg { position: absolute; inset: 0; }
+.title-scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+.title-layout {
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 20px 34px 34px;
+  box-sizing: border-box;
+}
+.title-left { flex: 1; max-width: 560px; min-width: 0; }
+.title-logo {
+  width: min(520px, 100%);
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+}
+.title-desc {
+  margin: 10px 0 0;
+  max-width: 440px;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+}
+.title-mark {
+  display: inline-block;
+  margin: 10px 0 0;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(52, 211, 153, 0.7);
+  background: rgba(2, 44, 34, 0.72);
+  color: #6ee7b7;
+  font-size: 12px;
+  font-weight: 800;
+}
+.title-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 252px;
+  flex-shrink: 0;
+}
+.title-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  border-radius: 12px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+}
+.title-btn-play {
+  padding: 16px 20px;
+  font-size: 21px;
+  letter-spacing: 0.4px;
+  color: #1c1005;
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  border: 2px solid #fff7cc;
+}
+.title-btn-play:hover { filter: brightness(1.06); }
+.title-btn-side {
+  padding: 12px 16px;
+  font-size: 14px;
+  color: #ffffff;
+  background: rgba(8, 47, 73, 0.82);
+  border: 1.5px solid rgba(186, 230, 253, 0.65);
+}
+.title-keys {
+  margin: 2px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  text-align: center;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+}
+.title-credits {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5px;
+  margin: 0;
+  padding: 0 16px;
+  font-size: 9.5px;
+  line-height: 1.3;
+  text-align: center;
+  color: #083344;
+  font-weight: 700;
+  text-shadow: 0 1px 3px rgba(255, 247, 204, 0.9);
+}
+/* Paisagem de celular / altura baixa: tudo compacto, nada cortado */
+@media (max-height: 500px) {
+  .title-layout { padding: 12px 26px 28px; gap: 18px; }
+  .title-logo { width: min(430px, 100%); }
+  .title-desc { margin-top: 6px; font-size: 12.5px; max-width: 400px; }
+  .title-mark { margin-top: 7px; font-size: 11px; padding: 2px 8px; }
+  .title-actions { width: 228px; gap: 8px; }
+  .title-btn-play { padding: 13px 16px; font-size: 19px; }
+  .title-btn-side { padding: 10px 12px; font-size: 13px; }
+  .title-keys { font-size: 10px; }
+  .title-credits { font-size: 8.5px; bottom: 4px; }
+}
+/* Retrato de verdade (PC estreito / tablet em pé sem girar): empilha */
+@media (max-aspect-ratio: 1/1) and (min-height: 501px) {
+  .title-layout { flex-direction: column; justify-content: center; text-align: center; padding: 24px 20px 40px; }
+  .title-logo { width: min(520px, 88vw); margin: 0 auto; }
+  .title-desc { margin-left: auto; margin-right: auto; }
+  .title-actions { width: min(320px, 86vw); }
+}
+
+/* Girado (celular em pé, jogo deitado): viewport continua em pé, então
+   quem manda é a classe do pai — mesmo layout compacto de paisagem. */
+.paisagem-girado .title-layout { flex-direction: row; justify-content: space-between; text-align: left; padding: 12px 26px 28px; gap: 18px; }
+.paisagem-girado .title-actions { width: 228px; }
+.paisagem-girado .title-logo { width: min(430px, 100%); }
+.paisagem-girado .title-desc { margin-top: 6px; font-size: 12.5px; max-width: 400px; }
+.paisagem-girado .title-mark { margin-top: 7px; font-size: 11px; padding: 2px 8px; }
+.paisagem-girado .title-actions { width: 228px; gap: 8px; }
+.paisagem-girado .title-btn-play { padding: 13px 16px; font-size: 19px; }
+.paisagem-girado .title-btn-side { padding: 10px 12px; font-size: 13px; }
+.paisagem-girado .title-keys { font-size: 10px; }
+.paisagem-girado .title-credits { font-size: 8.5px; bottom: 4px; }

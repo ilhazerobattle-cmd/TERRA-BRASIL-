@@ -1,0 +1,6 @@
+{
+  "name": "Terra Brasil 3D",
+  "description": "Jogo 3D de mundo aberto brasileiro estilo GTA com roubos, missões, minimapa, pesquisa GPS, customização de personagem, carros, aviões, helicópteros, polícia, ambulância, NPCs com voz e lojas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
