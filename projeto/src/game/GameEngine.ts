@@ -27,7 +27,10 @@ import {
   fallDamage,
   isSwimmingDepth,
   resolveCircleColliders,
+  SERTAO_ROCKS,
+  SERTAO_TAIPA,
   terrainSlope,
+  vegetationSpots,
   waterAt,
 } from './physics';
 import {
@@ -138,6 +141,7 @@ import {
   canSurrenderToPolice,
   crimeStars,
   applyShopPurchase,
+  ACUDE_SERTAO,
   biomeAt,
   clampToWorldBounds,
   highwayDistance,
@@ -146,6 +150,7 @@ import {
   vehicleGroundHeightAt,
   favelaAt,
   regionAt,
+  sertaoDryness,
   computeCharacterPose,
   computeNpcRoutine,
   distance2D,
@@ -338,8 +343,24 @@ export class GameEngine {
   private static trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.9 });
   private static canopyGeo = new THREE.SphereGeometry(1.9, 8, 6);
   private static canopyMat = new THREE.MeshStandardMaterial({ color: '#2e9e44', roughness: 0.9 });
-  private static cactusGeo = new THREE.CylinderGeometry(0.32, 0.38, 2.4, 7);
-  private static cactusMat = new THREE.MeshStandardMaterial({ color: '#3da34a', roughness: 0.9 });
+  // Mandacaru instanciado: coluna alta com dois braços (caatinga)
+  private static cactusGeo = (() => {
+    const parts: THREE.BufferGeometry[] = [];
+    const tronco = new THREE.CylinderGeometry(0.2, 0.27, 2.7, 7);
+    tronco.translate(0, 1.35, 0);
+    parts.push(tronco);
+    for (const side of [-1, 1]) {
+      const cotovelo = new THREE.CylinderGeometry(0.12, 0.12, 0.55, 6);
+      cotovelo.rotateZ(Math.PI / 2);
+      cotovelo.translate(side * 0.3, 1.25, 0);
+      parts.push(cotovelo);
+      const braco = new THREE.CylinderGeometry(0.13, 0.15, 1.05, 6);
+      braco.translate(side * 0.55, 1.72, 0);
+      parts.push(braco);
+    }
+    return mergeGeometries(parts, false) ?? new THREE.CylinderGeometry(0.32, 0.38, 2.4, 7);
+  })();
+  private static cactusMat = new THREE.MeshStandardMaterial({ color: '#3f6d31', roughness: 1 });
   private static palmTrunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 4.2, 6);
   private static palmTrunkMat = new THREE.MeshStandardMaterial({ color: '#8a6a42', roughness: 0.9 });
   private static palmTopGeo = new THREE.ConeGeometry(2.1, 1.1, 7);
@@ -1895,7 +1916,11 @@ export class GameEngine {
       this.farGroups.push({ group: g, x: 0, z: 0, range: 540 });
     }
 
-    // ---- Sertão do Açude: caatinga, taipa, açude e cerca ----
+    // ---- Sertão do Açude DE VERDADE (v3.1): caatinga cearense ----
+    // Sem blob verde-água nem árvore-bola: chão seco (cor do
+    // terreno), mandacaru, xique-xique, juazeiro, umbuzeiro, capim
+    // seco, pedra em escala normal, taipa, cerca, bode e açude no
+    // nível do chão com margem úmida. Tudo fundido + culling.
     {
       const g = new THREE.Group();
       const box = (x: number, y: number, z: number, w: number, h: number, d: number, m: THREE.Material) => {
@@ -1910,46 +1935,67 @@ export class GameEngine {
         g.add(mesh);
         return mesh;
       };
-      const verde = mat('#3f7a3a');
-      const verdeClaro = mat('#5c9450');
-      // Mandacaru: coluna alta com braços (símbolo do sertão)
+      const verdeCacto = mat('#3f6d31', 1);
+      const verdeCactoClaro = mat('#5f8a44', 1);
+      const troncoSeco = mat('#6e5136', 1);
+      // Mandacaru: coluna alta com braços e flor branca no topo
       const mandacaru = (x: number, z: number, h: number) => {
         const gy = groundHeightAt(x, z);
-        cyl(x, gy + h / 2, z, 0.2, 0.26, h, verde);
+        cyl(x, gy + h / 2, z, 0.19, 0.27, h, verdeCacto);
         for (const side of [-1, 1]) {
-          cyl(x + side * 0.42, gy + h * 0.62, z, 0.13, 0.15, h * 0.34, verde);
-          const cotovelo = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), verde);
-          cotovelo.position.set(x + side * 0.42, gy + h * 0.46, z);
+          cyl(x + side * 0.46, gy + h * 0.64, z, 0.12, 0.15, h * 0.36, verdeCacto);
+          const cotovelo = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), verdeCacto);
+          cotovelo.position.set(x + side * 0.46, gy + h * 0.47, z);
           g.add(cotovelo);
-          const bracoH = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.55, 7), verde);
+          const bracoH = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.58, 7), verdeCacto);
           bracoH.rotation.z = Math.PI / 2;
-          bracoH.position.set(x + side * 0.22, gy + h * 0.46, z);
+          bracoH.position.set(x + side * 0.24, gy + h * 0.47, z);
           g.add(bracoH);
         }
-        const flor = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), mat('#f8fafc'));
-        flor.position.set(x, gy + h + 0.08, z);
+        const flor = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), mat('#f8fafc'));
+        flor.position.set(x, gy + h + 0.07, z);
         g.add(flor);
       };
-      // Xique-xique: moita de cactos redondos espinhosos
+      // Xique-xique: moita baixa de cactos redondos espinhosos
       const xique = (x: number, z: number) => {
         const gy = groundHeightAt(x, z);
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2;
-          const bola = new THREE.Mesh(new THREE.SphereGeometry(0.3 + (i % 3) * 0.09, 9, 7),
-            i % 2 ? verde : verdeClaro);
-          bola.position.set(x + Math.cos(a) * 0.42, gy + 0.3, z + Math.sin(a) * 0.42);
-          bola.scale.y = 1.25;
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2;
+          const bola = new THREE.Mesh(new THREE.SphereGeometry(0.26 + (i % 3) * 0.08, 9, 7),
+            i % 2 ? verdeCacto : verdeCactoClaro);
+          bola.position.set(x + Math.cos(a) * 0.4, gy + 0.26, z + Math.sin(a) * 0.4);
+          bola.scale.y = 1.3;
           g.add(bola);
         }
       };
-      // Juazeiro seco: tronco retorcido com copa rala
-      const juazeiro = (x: number, z: number) => {
+      // Juazeiro: tronco retorcido, copa verde-escura (fica verde na seca)
+      const juazeiro = (x: number, z: number, esc: number) => {
         const gy = groundHeightAt(x, z);
-        cyl(x, gy + 1.5, z, 0.16, 0.3, 3, mat('#6b4a2b'));
-        for (let i = 0; i < 4; i++) {
-          const copa = new THREE.Mesh(new THREE.SphereGeometry(1.15 - i * 0.16, 8, 6), mat('#6d8a4a'));
-          copa.position.set(x + Math.sin(i * 1.7) * 0.9, gy + 3.3 + (i % 2) * 0.5, z + Math.cos(i * 1.7) * 0.9);
-          copa.scale.y = 0.62;
+        const tronco = cyl(x, gy + 1.3 * esc, z, 0.17 * esc, 0.34 * esc, 2.6 * esc, troncoSeco);
+        tronco.rotation.z = 0.14;
+        for (let i = 0; i < 3; i++) {
+          const galho = cyl(x + Math.sin(i * 2.1) * 0.7 * esc, gy + 2.9 * esc, z + Math.cos(i * 2.1) * 0.7 * esc,
+            0.07 * esc, 0.12 * esc, 1.7 * esc, troncoSeco);
+          galho.rotation.z = Math.sin(i * 2.1) * 0.55;
+          galho.rotation.x = Math.cos(i * 2.1) * 0.55;
+        }
+        for (let i = 0; i < 5; i++) {
+          const copa = new THREE.Mesh(new THREE.SphereGeometry((1.35 - i * 0.14) * esc, 8, 6), mat('#33551f', 1));
+          copa.position.set(x + Math.sin(i * 1.7) * 1.05 * esc, gy + (3.6 + (i % 2) * 0.55) * esc,
+            z + Math.cos(i * 1.7) * 1.05 * esc);
+          copa.scale.y = 0.58;
+          g.add(copa);
+        }
+      };
+      // Umbuzeiro: tronco curto e grosso, copa larga que dá sombra
+      const umbuzeiro = (x: number, z: number) => {
+        const gy = groundHeightAt(x, z);
+        cyl(x, gy + 0.8, z, 0.42, 0.62, 1.6, mat('#7a5c3e', 1));
+        for (let i = 0; i < 6; i++) {
+          const copa = new THREE.Mesh(new THREE.SphereGeometry(1.5 - (i % 3) * 0.25, 8, 6), mat('#55763a', 1));
+          const a = (i / 6) * Math.PI * 2;
+          copa.position.set(x + Math.cos(a) * 1.5, gy + 2.5 + (i % 2) * 0.4, z + Math.sin(a) * 1.5);
+          copa.scale.y = 0.5;
           g.add(copa);
         }
       };
@@ -1958,47 +2004,78 @@ export class GameEngine {
         seed = (seed * 1103515245 + 12345) & 0x7fffffff;
         return seed / 0x7fffffff;
       };
-      for (let i = 0; i < 46; i++) {
-        const x = -2020 + rand() * 420;
-        const z = -1960 + rand() * 520;
-        // Fora da rodovia (x=-1900, z=-1800) e de dentro da cidade
-        if (Math.abs(x + 1900) < 16 || Math.abs(z + 1800) < 16) continue;
-        if (Math.abs(x + 1820) < 118 && Math.abs(z + 1720) < 102) continue;
+      const foraDoAcude = (x: number, z: number, folga: number) => {
+        const ex = (x - ACUDE_SERTAO.x) / (ACUDE_SERTAO.rx + folga);
+        const ez = (z - ACUDE_SERTAO.z) / (ACUDE_SERTAO.rz + folga);
+        return ex * ex + ez * ez >= 1;
+      };
+      // Vegetação da caatinga espalhada, fora de rua/cidade/açude
+      for (let i = 0; i < 150; i++) {
+        const x = -2100 + rand() * 600;
+        const z = -2050 + rand() * 700;
+        if (Math.abs(x + 1900) < 15 || Math.abs(z + 1800) < 15) continue;
+        if (Math.abs(x + 1820) < 116 && Math.abs(z + 1720) < 100) continue;
+        if (!foraDoAcude(x, z, 5)) continue;
+        if (SERTAO_TAIPA.some((c) => Math.hypot(x - c.x, z - c.z) < 9)) continue;
+        if (Math.abs(x + 1918) < 3 && z < -1590 && z > -1795) continue; // cerca
         const tipo = rand();
-        if (tipo < 0.38) mandacaru(x, z, 2.6 + rand() * 1.8);
-        else if (tipo < 0.78) xique(x, z);
-        else juazeiro(x, z);
+        if (tipo < 0.34) mandacaru(x, z, 2.8 + rand() * 1.9);
+        else if (tipo < 0.66) xique(x, z);
+        else if (tipo < 0.88) juazeiro(x, z, 0.85 + rand() * 0.45);
+        else umbuzeiro(x, z);
       }
-      // Casas de taipa: parede de barro, telha de barro e alpendre
+      // Capim seco ralo: tufos cor de palha pelo chão de terra
+      const capimMats = [mat('#c2a15a', 1), mat('#a89a55', 1), mat('#d3b878', 1)];
+      for (let i = 0; i < 320; i++) {
+        const x = -2080 + rand() * 560;
+        const z = -2030 + rand() * 660;
+        if (Math.abs(x + 1900) < 9 || Math.abs(z + 1800) < 9) continue;
+        if (Math.abs(x + 1820) < 108 && Math.abs(z + 1720) < 92) continue;
+        if (!foraDoAcude(x, z, 1)) continue;
+        const tufo = new THREE.Mesh(new THREE.ConeGeometry(0.42 + rand() * 0.3, 0.75 + rand() * 0.5, 5),
+          capimMats[i % 3]);
+        tufo.position.set(x, groundHeightAt(x, z) + 0.24, z);
+        tufo.rotation.y = rand() * Math.PI;
+        g.add(tufo);
+      }
+      // Pedras cinza/marrom em escala normal (mesmos pontos da física)
+      for (const rock of SERTAO_ROCKS) {
+        const pedra = new THREE.Mesh(new THREE.DodecahedronGeometry(rock.r),
+          mat(rock.tom < 0.5 ? '#8d8577' : '#96765a', 1));
+        pedra.position.set(rock.x, groundHeightAt(rock.x, rock.z) + rock.r * 0.45, rock.z);
+        pedra.scale.y = 0.68;
+        pedra.rotation.set(rock.rot * 0.4, rock.rot, rock.rot * 0.23);
+        g.add(pedra);
+      }
+      // Casas de taipa: parede de barro com varas, telha e alpendre
       const taipa = (x: number, z: number, rotY: number) => {
         const gy = groundHeightAt(x, z);
         const casa = new THREE.Group();
-        const parede = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.9, 5), mat('#c9a876'));
+        const parede = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.9, 5), mat('#c9a876', 1));
         parede.position.y = 1.45;
         casa.add(parede);
-        // Varas da taipa aparecendo na parede
         for (let i = 0; i < 7; i++) {
-          const vara = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.7, 0.06), mat('#8a6a42'));
+          const vara = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.7, 0.06), mat('#8a6a42', 1));
           vara.position.set(-2.7 + i * 0.9, 1.4, 2.53);
           casa.add(vara);
         }
-        const telhado = new THREE.Mesh(new THREE.ConeGeometry(4.9, 1.9, 4), mat('#a85a38'));
+        const telhado = new THREE.Mesh(new THREE.ConeGeometry(4.9, 1.9, 4), mat('#a85a38', 1));
         telhado.position.y = 3.85;
         telhado.rotation.y = Math.PI / 4;
         telhado.scale.set(1, 1, 0.82);
         casa.add(telhado);
-        const porta = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.05, 0.08), mat('#6b4a2b'));
+        const porta = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.05, 0.08), mat('#6b4a2b', 1));
         porta.position.set(-1.4, 1.03, 2.54);
         casa.add(porta);
-        const janela = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.08), mat('#3a4a56'));
+        const janela = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.08), mat('#3a4a56', 0.6));
         janela.position.set(1.5, 1.65, 2.54);
         casa.add(janela);
         for (const px of [-2.8, 0, 2.8]) {
-          const poste = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.3, 6), mat('#6b4a2b'));
+          const poste = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.3, 6), mat('#6b4a2b', 1));
           poste.position.set(px, 1.15, 3.6);
           casa.add(poste);
         }
-        const alpendre = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.1, 1.7), mat('#b06a42'));
+        const alpendre = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.1, 1.7), mat('#b06a42', 1));
         alpendre.position.set(0, 2.42, 3.25);
         alpendre.rotation.x = 0.16;
         casa.add(alpendre);
@@ -2006,29 +2083,42 @@ export class GameEngine {
         casa.rotation.y = rotY;
         g.add(casa);
       };
-      taipa(-1952, -1648, Math.PI / 2);
-      taipa(-1952, -1772, Math.PI / 2);
-      taipa(-1748, -1908, Math.PI);
-      // Açude: espelho d'água com barranco de terra (topos separados)
+      for (const casa of SERTAO_TAIPA) taipa(casa.x, casa.z, casa.rotY);
+      // Açude de verdade: água no nível do chão, margem de terra
+      // úmida escura e areia clara — sem plataforma, sem disco
       {
-        const ax = -1975;
-        const az = -1545;
-        const gy = groundHeightAt(ax, az);
-        const barranco = new THREE.Mesh(new THREE.CylinderGeometry(30, 34, 1.6, 26), mat('#b08a58'));
-        barranco.position.set(ax, gy + 0.35, az);
-        barranco.scale.z = 0.72;
-        g.add(barranco);
-        const agua = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 0.22, 26),
-          new THREE.MeshStandardMaterial({ color: '#2e7d9b', roughness: 0.18, metalness: 0.1 }));
-        agua.position.set(ax, gy + 1.18, az);
-        agua.scale.z = 0.72;
+        const ax = ACUDE_SERTAO.x;
+        const az = ACUDE_SERTAO.z;
+        const margemAreia = new THREE.Mesh(new THREE.CircleGeometry(1, 30),
+          new THREE.MeshStandardMaterial({ color: '#c8a76e', roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 }));
+        margemAreia.rotation.x = -Math.PI / 2;
+        margemAreia.scale.set(ACUDE_SERTAO.rx + 4.5, ACUDE_SERTAO.rz + 3.5, 1);
+        margemAreia.position.set(ax, ACUDE_SERTAO.waterY - 0.14, az);
+        g.add(margemAreia);
+        const margemUmida = new THREE.Mesh(new THREE.CircleGeometry(1, 30),
+          new THREE.MeshStandardMaterial({ color: '#6e5233', roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 }));
+        margemUmida.rotation.x = -Math.PI / 2;
+        margemUmida.scale.set(ACUDE_SERTAO.rx + 1.8, ACUDE_SERTAO.rz + 1.5, 1);
+        margemUmida.position.set(ax, ACUDE_SERTAO.waterY - 0.07, az);
+        g.add(margemUmida);
+        const agua = new THREE.Mesh(new THREE.CircleGeometry(1, 30),
+          new THREE.MeshStandardMaterial({ color: '#2f7d96', roughness: 0.14, metalness: 0.08, polygonOffset: true, polygonOffsetFactor: -4 }));
+        agua.rotation.x = -Math.PI / 2;
+        agua.scale.set(ACUDE_SERTAO.rx, ACUDE_SERTAO.rz, 1);
+        agua.position.set(ax, ACUDE_SERTAO.waterY, az);
         g.add(agua);
-        const acudeSign = signMesh('AÇUDE DO SERTÃO', '#0369a1', '#ffffff', 6.4, 1.15);
-        acudeSign.position.set(ax + 33, gy + 2.6, az + 8);
-        acudeSign.rotation.y = Math.PI / 2;
-        g.add(acudeSign);
-        cyl(ax + 33, gy + 1.1, az + 5.6, 0.08, 0.08, 2.2, mat('#64748b', 0.5));
-        cyl(ax + 33, gy + 1.1, az + 10.4, 0.08, 0.08, 2.2, mat('#64748b', 0.5));
+        // Placa rústica de madeira, menor, na margem
+        const placa = signMesh('AÇUDE DO SERTÃO', '#7a5a38', '#fff7e0', 3.6, 0.72);
+        placa.position.set(ax + ACUDE_SERTAO.rx + 4.5, groundHeightAt(ax + ACUDE_SERTAO.rx + 4.5, az + 6) + 1.55, az + 6);
+        placa.rotation.y = Math.PI / 2;
+        g.add(placa);
+        cyl(ax + ACUDE_SERTAO.rx + 4.5, groundHeightAt(ax + ACUDE_SERTAO.rx + 4.5, az + 4.6) + 0.65, az + 4.6, 0.06, 0.07, 1.3, troncoSeco);
+        cyl(ax + ACUDE_SERTAO.rx + 4.5, groundHeightAt(ax + ACUDE_SERTAO.rx + 4.5, az + 7.4) + 0.65, az + 7.4, 0.06, 0.07, 1.3, troncoSeco);
+        // Juazeiros e mandacarus na margem (sombra de açude)
+        juazeiro(ax + 24, az - 17, 1.1);
+        juazeiro(ax - 26, az + 14, 0.95);
+        mandacaru(ax + 30, az + 12, 3.6);
+        xique(ax - 20, az - 20);
       }
       // Cerca de madeira do curral (mourões + varas, com porteira)
       {
@@ -2036,18 +2126,56 @@ export class GameEngine {
         for (let z = -1596; z >= -1788; z -= 6) {
           if (z < -1684 && z > -1704) continue; // porteira aberta
           const gy = groundHeightAt(fx, z);
-          cyl(fx, gy + 0.75, z, 0.09, 0.11, 1.5, mat('#7a5a38'));
+          cyl(fx, gy + 0.75, z, 0.09, 0.11, 1.5, mat('#7a5a38', 1));
         }
         for (const [z0, z1] of [[-1596, -1684], [-1704, -1788]] as const) {
           for (const hy of [0.55, 1.05, 1.42]) {
             const gy = groundHeightAt(fx, (z0 + z1) / 2);
-            box(fx, gy + hy, (z0 + z1) / 2, 0.09, 0.11, Math.abs(z1 - z0), mat('#8a6a42'));
+            box(fx, gy + hy, (z0 + z1) / 2, 0.09, 0.11, Math.abs(z1 - z0), mat('#8a6a42', 1));
           }
         }
       }
+      // Bodes do curral e perto do açude: corpo, cabeça, chifre, perna
+      const bode = (x: number, z: number, rotY: number, cor: string) => {
+        const gy = groundHeightAt(x, z);
+        const b = new THREE.Group();
+        const corpo = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.42), mat(cor, 1));
+        corpo.position.y = 0.68;
+        b.add(corpo);
+        const cabeca = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.26), mat(cor, 1));
+        cabeca.position.set(0.58, 0.92, 0);
+        b.add(cabeca);
+        for (const side of [-1, 1]) {
+          const chifre = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.34, 5), mat('#d8cbb2', 1));
+          chifre.position.set(0.46, 1.14, side * 0.1);
+          chifre.rotation.z = 0.7;
+          b.add(chifre);
+          const orelha = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.1), mat(cor, 1));
+          orelha.position.set(0.5, 1.0, side * 0.2);
+          b.add(orelha);
+        }
+        for (const px of [-0.32, 0.32]) for (const pz of [-0.14, 0.14]) {
+          const perna = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.48, 5), mat(cor, 1));
+          perna.position.set(px, 0.24, pz);
+          b.add(perna);
+        }
+        const rabo = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.03, 0.3, 5), mat(cor, 1));
+        rabo.position.set(-0.48, 0.85, 0);
+        rabo.rotation.z = -0.7;
+        b.add(rabo);
+        b.position.set(x, gy, z);
+        b.rotation.y = rotY;
+        g.add(b);
+      };
+      bode(-1932, -1660, 0.6, '#e8e0d0');
+      bode(-1938, -1672, 2.4, '#8a6a4a');
+      bode(-1928, -1748, -1.2, '#5c4a38');
+      bode(-1944, -1538, 1.1, '#e8e0d0');
+      bode(-1712, -1588, -0.5, '#a8845c');
+      bode(-1943, -1657, 0.9, '#e8e0d0');
       mergeStaticGroup(g);
       this.scene.add(g);
-      this.farGroups.push({ group: g, x: -1900, z: -1700, range: 680 });
+      this.farGroups.push({ group: g, x: -1900, z: -1700, range: 720 });
     }
   }
 
@@ -2205,22 +2333,38 @@ export class GameEngine {
     const palette: Record<string, THREE.Color> = {
       cidade: new THREE.Color('#5d8f4a'),
       campo: new THREE.Color('#558f42'),
-      caatinga: new THREE.Color('#cfa14e'),
+      caatinga: new THREE.Color('#b98a52'),
       serra: new THREE.Color('#3d7a44'),
       floresta: new THREE.Color('#3f8a4c'),
       praia: new THREE.Color('#f0d896'),
       rio: new THREE.Color('#a08a58'),
     };
+    // Chão seco da caatinga: terra avermelhada <-> areia seca
+    const terraVermelha = new THREE.Color('#8a5527');
+    const areiaSeca = new THREE.Color('#bd9254');
+    const capimSeco = new THREE.Color('#a89a55');
+    const tmpC = new THREE.Color();
+    const dryC = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
       const wx = x0 + CH / 2 + pos.getX(i);
       const wz = z0 + CH / 2 + pos.getZ(i);
       // Vértice = mesma função da física (terrainVertexHeightAt):
       // o chão desenhado e o chão pisado são o mesmo, sem atravessar.
       pos.setY(i, terrainVertexHeightAt(wx, wz));
-      const c = wx > 1925 && wz > 1100 ? palette.praia : palette[biomeAt(wx, wz)];
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
+      tmpC.copy(wx > 1925 && wz > 1100 ? palette.praia : palette[biomeAt(wx, wz)]);
+      // Transição cidade -> sertão: a grama vai secando aos poucos,
+      // com manchas de terra/areia/capim (sem corte, sem piscar)
+      const dry = sertaoDryness(wx, wz);
+      if (dry > 0.01) {
+        const mancha = 0.5 + 0.5 * Math.sin(wx * 0.021 + Math.sin(wz * 0.017) * 2.4)
+          * Math.cos(wz * 0.019 + Math.sin(wx * 0.013) * 2.1);
+        dryC.copy(terraVermelha).lerp(areiaSeca, mancha);
+        if (mancha > 0.72) dryC.lerp(capimSeco, (mancha - 0.72) * 1.6);
+        tmpC.lerp(dryC, dry);
+      }
+      colors[i * 3] = tmpC.r;
+      colors[i * 3 + 1] = tmpC.g;
+      colors[i * 3 + 2] = tmpC.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const tuv = geo.attributes.uv;
@@ -2307,22 +2451,9 @@ export class GameEngine {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return seed / 0x7fffffff;
     };
-    const spots: { x: number; z: number; biome: string }[] = [];
-    for (let i = 0; i < 130; i++) {
-      const wx = x0 + rand() * CH;
-      const wz = z0 + rand() * CH;
-      if (Math.hypot(wx, wz) < 210) continue;
-      if (wx > FAVELA.x0 - 8 && wx < FAVELA.x1 + 8 && wz > FAVELA.z0 - 8 && wz < FAVELA.z1 + 8) continue;
-      if (highwayDistance(wx, wz) < 17) continue;
-      if (wz >= RIVER.z0 - 6 && wz <= RIVER.z1 + 6) continue;
-      let inCity = false;
-      for (const r of REGIONS) {
-        if (distance2D(wx, wz, r.x, r.z) < r.radius * 0.62) { inCity = true; break; }
-      }
-      if (inCity) continue;
-      if (groundHeightAt(wx, wz) < -0.45) continue;
-      spots.push({ x: wx, z: wz, biome: biomeAt(wx, wz) });
-    }
+    // Mesma geração determinística da física: o que desenha é o
+    // que bloqueia (sertão sem árvore-bola, sem nada no açude)
+    const spots = vegetationSpots(cx, cz);
     const trees = spots.filter((s) => s.biome !== 'caatinga' && s.biome !== 'praia');
     const cactus = spots.filter((s) => s.biome === 'caatinga');
     const palms = spots.filter((s) => s.biome === 'praia');
@@ -2375,15 +2506,15 @@ export class GameEngine {
     if (veg) {
       addInstanced(trees, veg.treeGeo, veg.treeMat, 0, 3.4, 5.2);
       addInstanced(palms, veg.palmGeo, veg.palmMat, 0, 3.8, 5.4);
-      addInstanced(spots.slice(0, 14), veg.rockGeo, veg.rockMat, 0, 1.2, 2.6);
+      addInstanced(spots.filter((sp) => sp.biome !== 'caatinga').slice(0, 14), veg.rockGeo, veg.rockMat, 0, 1.2, 2.6);
     } else {
       addInstanced(trees, GameEngine.trunkGeo, GameEngine.trunkMat, 1.3, 0.8, 1.5);
       addInstanced(trees, GameEngine.canopyGeo, GameEngine.canopyMat, 3.6, 0.8, 1.5);
       addInstanced(palms, GameEngine.palmTrunkGeo, GameEngine.palmTrunkMat, 2.1, 0.8, 1.3);
       addInstanced(palms, GameEngine.palmTopGeo, GameEngine.palmTopMat, 4.5, 0.8, 1.3);
-      addInstanced(spots.slice(0, 14), GameEngine.rockGeo, GameEngine.rockMat, 0.4, 0.6, 1.8);
+      addInstanced(spots.filter((sp) => sp.biome !== 'caatinga').slice(0, 14), GameEngine.rockGeo, GameEngine.rockMat, 0.4, 0.6, 1.8);
     }
-    addInstanced(cactus, GameEngine.cactusGeo, GameEngine.cactusMat, 1.2, 0.8, 1.4);
+    addInstanced(cactus, GameEngine.cactusGeo, GameEngine.cactusMat, 0, 0.75, 1.35);
     return group;
   }
 

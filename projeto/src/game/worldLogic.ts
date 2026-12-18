@@ -33,8 +33,27 @@ export function distance2D(ax: number, az: number, bx: number, bz: number): numb
 
 export type Biome = 'cidade' | 'campo' | 'caatinga' | 'serra' | 'floresta' | 'praia' | 'rio';
 
+/** Centro do Sertão do Açude (Santa Rita): caatinga de verdade. */
+export const SERTAO_CENTRO = { x: -1820, z: -1720 };
+/** Açude do sertão: elipse da água no nível do chão (sem disco). */
+export const ACUDE_SERTAO = { x: -1975, z: -1545, rx: 27, rz: 19, waterY: 0.02 };
+
+/**
+ * Secura do sertão: 1 no coração da caatinga, 0 longe. Transição
+ * gradual (a grama vai secando) entre 950 m e 420 m do centro,
+ * sem corte brusco de cor nem de vegetação.
+ */
+export function sertaoDryness(x: number, z: number): number {
+  const d = distance2D(x, z, SERTAO_CENTRO.x, SERTAO_CENTRO.z);
+  const t = Math.min(1, Math.max(0, (950 - d) / 530));
+  return t * t * (3 - 2 * t);
+}
+
 export function biomeAt(x: number, z: number): Biome {
   if (z >= RIVER.z0 && z <= RIVER.z1) return 'rio';
+  // Sertão do Açude É caatinga (antes caía em 'serra'/'cidade' e
+  // nasciam árvores-bola gigantes verde-água no meio do açude)
+  if (sertaoDryness(x, z) > 0.45) return 'caatinga';
   for (const r of REGIONS) {
     if (distance2D(x, z, r.x, r.z) < r.radius * 0.75) return 'cidade';
   }
@@ -314,6 +333,17 @@ function naturalGroundHeightAt(x: number, z: number): number {
   if (z > 1100 && x > 1980) {
     const t = Math.min(1, (x - 1980) / 220);
     h = h * (1 - t) - t * 3.4;
+  }
+  // Açude do sertão: depressão suave no terreno (água no nível do
+  // chão, margem de terra úmida — nada de plataforma/disco)
+  {
+    const ex = (x - ACUDE_SERTAO.x) / (ACUDE_SERTAO.rx + 9);
+    const ez = (z - ACUDE_SERTAO.z) / (ACUDE_SERTAO.rz + 7);
+    const e = ex * ex + ez * ez;
+    if (e < 1) {
+      const t = 1 - e;
+      h = h * e - 1.05 * t * t * (3 - 2 * t);
+    }
   }
   // Costa e bordas do mapa descem pro mar
   const edgeDist = Math.max(Math.abs(x), Math.abs(z));

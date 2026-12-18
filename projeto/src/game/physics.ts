@@ -1,6 +1,7 @@
 import { FAVELA, HIGHWAYS, REGIONS, RIVER, WORLD_LOCATIONS } from './worldData';
 import {
-  biomeAt, distance2D, doorwayFor, FAVELA_SOLID_BOXES, groundHeightAt, highwayDistance,
+  ACUDE_SERTAO, biomeAt, distance2D, doorwayFor, FAVELA_SOLID_BOXES,
+  groundHeightAt, highwayDistance, sertaoDryness,
 } from './worldLogic';
 import type { WorldLocation } from './types';
 
@@ -48,10 +49,49 @@ export function vegetationSpots(cx: number, cz: number): VegetationSpot[] {
     }
     if (inCity) continue;
     if (groundHeightAt(wx, wz) < -0.45) continue; // nada de árvore dentro do mar/rio
-    spots.push({ x: wx, z: wz, biome: biomeAt(wx, wz) });
+    // Sertão: nada dentro do açude nem em cima das casas de taipa,
+    // e caatinga rala (capim seco e pedra mandam, não árvore-bola)
+    const aex = (wx - ACUDE_SERTAO.x) / (ACUDE_SERTAO.rx + 6);
+    const aez = (wz - ACUDE_SERTAO.z) / (ACUDE_SERTAO.rz + 5);
+    if (aex * aex + aez * aez < 1) continue;
+    if (SERTAO_TAIPA.some((c) => distance2D(wx, wz, c.x, c.z) < 9)) continue;
+    const biome = biomeAt(wx, wz);
+    if (biome === 'caatinga' && sertaoDryness(wx, wz) > 0.3 && rand() < 0.5) continue;
+    spots.push({ x: wx, z: wz, biome });
   }
   return spots;
 }
+
+/** Casas de taipa do sertão (engine desenha, física bloqueia). */
+export const SERTAO_TAIPA = [
+  { x: -1952, z: -1648, rotY: Math.PI / 2 },
+  { x: -1952, z: -1772, rotY: Math.PI / 2 },
+  { x: -1748, z: -1908, rotY: Math.PI },
+  { x: -1690, z: -1560, rotY: -Math.PI / 2 },
+];
+
+/** Pedras do sertão em escala normal (cinza/marrom, nada gigante). */
+export interface SertaoRock { x: number; z: number; r: number; rot: number; tom: number }
+export const SERTAO_ROCKS: SertaoRock[] = (() => {
+  let seed = 777001;
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const out: SertaoRock[] = [];
+  for (let i = 0; i < 90 && out.length < 44; i++) {
+    const x = -2080 + rand() * 560;
+    const z = -2020 + rand() * 640;
+    if (Math.abs(x + 1900) < 14 || Math.abs(z + 1800) < 14) continue;
+    if (Math.abs(x + 1820) < 112 && Math.abs(z + 1720) < 96) continue;
+    const ex = (x - ACUDE_SERTAO.x) / (ACUDE_SERTAO.rx + 4);
+    const ez = (z - ACUDE_SERTAO.z) / (ACUDE_SERTAO.rz + 4);
+    if (ex * ex + ez * ez < 1) continue;
+    if (SERTAO_TAIPA.some((c) => distance2D(x, z, c.x, c.z) < 8)) continue;
+    out.push({ x, z, r: 0.28 + rand() * 0.62, rot: rand() * Math.PI * 2, tom: rand() });
+  }
+  return out;
+})();
 
 /** Palmeiras fixas das avenidas da Vila Brasil (mesmas do buildWorld). */
 export const CITY_PALMS: [number, number][] = [
@@ -215,6 +255,36 @@ export function collidersNear(x: number, z: number, range = 26): CircleCollider[
       }
     }
   }
+  // Sertão de verdade: pedra, casa de taipa e cerca do curral
+  // sólidos (porteira continua aberta pra passar a pé/moto)
+  if (Math.abs(x + 1850) < range + 320 && Math.abs(z + 1700) < range + 320) {
+    for (const rock of SERTAO_ROCKS) {
+      if (Math.abs(rock.x - x) <= range && Math.abs(rock.z - z) <= range) {
+        out.push({ x: rock.x, z: rock.z, r: rock.r * 0.95, kind: 'pedra', topY: groundHeightAt(rock.x, rock.z) + rock.r * 1.15 });
+      }
+    }
+    for (const casa of SERTAO_TAIPA) {
+      if (Math.abs(casa.x - x) > range + 10 || Math.abs(casa.z - z) > range + 10) continue;
+      const cos = Math.cos(casa.rotY);
+      const sin = Math.sin(casa.rotY);
+      for (const u of [-2.6, -1.3, 0, 1.3, 2.6]) {
+        for (const v of [-1.9, 1.9]) {
+          out.push({
+            x: casa.x + u * cos + v * sin, z: casa.z - u * sin + v * cos,
+            r: 0.95, kind: 'prop', topY: groundHeightAt(casa.x, casa.z) + 3.1,
+          });
+        }
+      }
+    }
+    if (Math.abs(x + 1918) <= range + 4) {
+      for (let fz = -1596; fz >= -1788; fz -= 2.4) {
+        if (fz < -1684 && fz > -1704) continue; // porteira aberta
+        if (Math.abs(fz - z) <= range) {
+          out.push({ x: -1918, z: fz, r: 0.42, kind: 'prop', topY: groundHeightAt(-1918, fz) + 1.55 });
+        }
+      }
+    }
+  }
   // Muro das casas (frente com vão do portão + laterais): sólido
   for (const loc of WORLD_LOCATIONS) {
     if (loc.category !== 'moradia') continue;
@@ -349,6 +419,19 @@ export function isOnBridgeDeck(x: number, z: number): boolean {
 
 export function waterAt(x: number, z: number): WaterInfo {
   const ground = groundHeightAt(x, z);
+  // Açude do sertão: água parada no nível do chão (dá pra nadar)
+  {
+    const ex = (x - ACUDE_SERTAO.x) / ACUDE_SERTAO.rx;
+    const ez = (z - ACUDE_SERTAO.z) / ACUDE_SERTAO.rz;
+    if (ex * ex + ez * ez < 1) {
+      return {
+        surfaceY: ACUDE_SERTAO.waterY,
+        depth: Math.max(0, ACUDE_SERTAO.waterY - ground),
+        kind: 'rio',
+        currentX: 0,
+      };
+    }
+  }
   if (z >= RIVER.z0 && z <= RIVER.z1 && !isOnBridgeDeck(x, z)) {
     return {
       surfaceY: RIVER_WATER_Y,

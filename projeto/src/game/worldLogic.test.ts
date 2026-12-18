@@ -225,7 +225,8 @@ test('mapa grande 6.000x6.000: cidades brasileiras, rodovias, rio e biomas', () 
   assert.equal(isOnHighway(1900, 900), true);
   assert.equal(isOnHighway(1000, 500), false);
   assert.equal(biomeAt(1500, -1500), 'caatinga');
-  assert.equal(biomeAt(-1500, -1500), 'serra');
+  assert.equal(biomeAt(-900, -1500), 'serra');
+  assert.equal(biomeAt(-1820, -1720), 'caatinga'); // Sertão do Açude
   assert.equal(biomeAt(-1500, 1200), 'floresta');
   assert.equal(biomeAt(500, 620), 'rio');
   // rodovia plana, rio fundo, ponte plana

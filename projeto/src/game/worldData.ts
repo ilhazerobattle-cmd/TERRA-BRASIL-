@@ -7,7 +7,7 @@ import {
   WorldLocation,
 } from './types';
 
-export const VERSION_MARK = 'terra-brasil estudante-seja · 18/12';
+export const VERSION_MARK = 'terra-brasil sertao-de-verdade · 18/12';
 
 export const WORLD_HALF_EXTENT = 3000; // mundo 6.000 x 6.000 m
 export const ROAD_COORDS = [-60, 0, 60] as const;
