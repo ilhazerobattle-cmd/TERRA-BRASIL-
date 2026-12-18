@@ -41,6 +41,16 @@ function box(
 export function makeBuildingLow(loc: WorldLocation): THREE.Group {
   const g = new THREE.Group();
   g.position.set(loc.x, 0, loc.z);
+  if (loc.id === 'aeroporto') {
+    // Pátio aberto: LOD do meio = MESMA silhueta de perto (pad +
+    // torre), nunca a caixa genérica amarela/azul que o Gilberto
+    // atravessou no vídeo da v2.8 (parede sem colisor).
+    box(g, 0, 0.06, 0, loc.width, 0.12, loc.depth, '#1e293b');
+    box(g, 8, 5.5, -18, 5, 11, 5, '#cbd5e1');
+    box(g, 8, 12.2, -18, 6.4, 2.6, 6.4, '#0ea5e9');
+    mergeStaticGroup(g);
+    return g;
+  }
   const bodyLow = new THREE.Mesh(
     scaleBoxUv(new THREE.BoxGeometry(loc.width, loc.height + 1.4, loc.depth),
       Math.max(loc.width, loc.depth) / 7, loc.height / 7),
@@ -101,6 +111,15 @@ function buildingTexture(loc: WorldLocation): THREE.CanvasTexture {
 
 /** LONGE: imagem 2D do prédio (sprite sempre de frente pra câmera). */
 export function makeBuildingBillboard(loc: WorldLocation): THREE.Sprite {
+  if (loc.id === 'aeroporto') {
+    // Longe: só a torre de controle (pátio é aberto, sem prédio-caixa)
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: buildingTexture(loc), alphaTest: 0.4, fog: true })
+    );
+    sp.scale.set(7, 13.5, 1);
+    sp.position.set(loc.x + 8, 6.2, loc.z - 18);
+    return sp;
+  }
   const sp = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: buildingTexture(loc), alphaTest: 0.4, fog: true })
   );

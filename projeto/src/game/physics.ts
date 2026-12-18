@@ -432,6 +432,8 @@ export function bulletBlocked(
   x0: number, z0: number, x1: number, z1: number, y: number,
   locations: WorldLocation[] = WORLD_LOCATIONS
 ): boolean {
+  // Torre do aeroporto para tiro (pátio aberto não)
+  if (y < 11 && segmentHitsBox(x0, z0, x1, z1, 93.5, 98.5, -62.5, -57.5)) return true;
   for (const loc of locations) {
     if (loc.id === 'aeroporto' || loc.id === 'morro_esperanca') continue;
     const midX = (x0 + x1) / 2;

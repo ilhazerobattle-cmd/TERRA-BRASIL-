@@ -12,8 +12,8 @@ import {
   computeCharacterPose,
 } from './worldLogic';
 
-test('marca v2.8 sem-placa', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil sem-placa · 17/12');
+test('marca v2.9 parede-solida', () => {
+  assert.equal(VERSION_MARK, 'terra-brasil parede-solida · 17/12');
 });
 
 test('colete absorve antes da vida e dano pode matar', () => {

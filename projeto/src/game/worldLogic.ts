@@ -204,10 +204,14 @@ export function groundHeightAt(x: number, z: number): number {
     }
     return favelaY;
   }
-  // Vagas marcadas (pad de asfalto, topo 0,08)
+  // Vagas marcadas (pad de asfalto, topo 0,11)
   for (const pad of PARKING_PADS) {
-    if (Math.abs(x - pad.x) <= pad.w / 2 && Math.abs(z - pad.z) <= pad.d / 2) return 0.08;
+    if (Math.abs(x - pad.x) <= pad.w / 2 && Math.abs(z - pad.z) <= pad.d / 2) return 0.11;
   }
+  // Aeroporto: pad do pátio topo 0,12 / pista 0,06 (antes da Vila,
+  // senão a praça 0,04 engolia e o pé afundava no pad)
+  if (Math.abs(x - 88) <= 13 && z >= -69 && z <= -15) return 0.12;
+  if (Math.abs(x - 88) <= 8 && z >= -102 && z <= 18) return 0.06;
   // Mini-favelas (19): plataforma assentada, terraços e beco central
   // em rampa/escada; laje da casinha só pra quem já está nela.
   for (const f of MINI_FAVELAS) {
@@ -753,6 +757,15 @@ export function resolveBuildingCollisions(
   let outZ = z;
   let collided = false;
 
+  // Aeroporto: pátio/pista/heliponto abertos, mas a TORRE de
+  // controle (96,-60, 5x5, h11) é parede sólida — vídeo v2.8.
+  if (Math.abs(outX - 96) < 2.5 + radius && Math.abs(outZ + 60) < 2.5 + radius && y < 11) {
+    collided = true;
+    const overlapX = 2.5 + radius - Math.abs(outX - 96);
+    const overlapZ = 2.5 + radius - Math.abs(outZ + 60);
+    if (overlapX < overlapZ) outX += outX >= 96 ? overlapX : -overlapX;
+    else outZ += outZ >= -60 ? overlapZ : -overlapZ;
+  }
   for (const loc of locations) {
     if (loc.id === 'aeroporto' || loc.id === 'morro_esperanca') continue; // bairro aberto
     // Voando por cima do telhado não bate (helicóptero/avião)

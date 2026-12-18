@@ -1209,7 +1209,7 @@ export class GameEngine {
   }
 
   /** Aplica o nível efetivo: pixelRatio, sombra, distância de desenho. */
-  private applyQualityTier(): void {
+  private applyQualityTier(restream = true): void {
     if (!this.renderer) return;
     const tier = this.qualityTier;
     const dprCap = tier === 0 ? 1.0 : tier === 1 ? 1.2 : 1.6;
@@ -1218,7 +1218,7 @@ export class GameEngine {
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
     this.renderer.setSize(width, height);
-    this.camera.far = tier === 0 ? 780 : tier === 1 ? 950 : 1150;
+    this.camera.far = tier === 0 ? 700 : tier === 1 ? 850 : 1000;
     this.camera.updateProjectionMatrix();
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.density = tier === 0 ? 0.0025 : tier === 1 ? 0.0019 : 0.0015;
@@ -1242,7 +1242,7 @@ export class GameEngine {
       const total = this.rain.geometry.attributes.position.count;
       this.rain.geometry.setDrawRange(0, tier === 0 ? Math.floor(total / 3) : tier === 1 ? Math.floor(total * 0.65) : total);
     }
-    this.updateWorldStreaming(true);
+    if (restream) this.updateWorldStreaming(true);
   }
 
   private drawRangeScale(): number {
@@ -1284,7 +1284,7 @@ export class GameEngine {
     this.scene.background = new THREE.Color('#8fd0ee');
     this.scene.fog = new THREE.FogExp2('#cfe6f2', 0.0016);
 
-    this.camera = new THREE.PerspectiveCamera(66, width / height, 0.4, 950);
+    this.camera = new THREE.PerspectiveCamera(66, width / height, 0.8, 850);
 
     // Studio Environment Reflections (Mandatory on every device)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -1550,9 +1550,12 @@ export class GameEngine {
       pad.position.set(r.x, -0.56, r.z);
       pad.receiveShadow = true;
       g.add(pad);
-      const st1 = new THREE.Mesh(scaleBoxUvRotated(new THREE.BoxGeometry(size, 0.06, 11), size / 14, 1), streetMat);
-      st1.position.set(r.x, 0.07, r.z);
-      g.add(st1);
+      for (const seg of [-1, 1]) {
+        const len = size / 2 - 5.5;
+        const st1 = new THREE.Mesh(scaleBoxUvRotated(new THREE.BoxGeometry(len, 0.06, 11), len / 14, 1), streetMat);
+        st1.position.set(r.x + seg * (5.5 + len / 2), 0.07, r.z);
+        g.add(st1);
+      }
       const st2 = new THREE.Mesh(scaleBoxUv(new THREE.BoxGeometry(11, 0.06, size * 0.9), 1, size * 0.9 / 14), streetMat);
       st2.position.set(r.x, 0.07, r.z);
       g.add(st2);
@@ -1587,14 +1590,14 @@ export class GameEngine {
         scaleBoxUv(new THREE.BoxGeometry(pad.w, 0.07, pad.d), pad.w / 11, pad.d / 14),
         smoothAsphaltMaterial(maxAniso)
       );
-      padMesh.position.set(pad.x, 0.045, pad.z);
+      padMesh.position.set(pad.x, 0.075, pad.z); // topo 0,11
       padMesh.receiveShadow = true;
       g.add(padMesh);
       const lineMatPad = new THREE.MeshStandardMaterial({ color: '#cfc9b8', roughness: 0.85 });
       for (let i = 0; i <= pad.bays; i++) {
         const lz = pad.z - pad.d / 2 + (pad.d / pad.bays) * i;
         const line = new THREE.Mesh(new THREE.BoxGeometry(pad.w - 0.6, 0.04, 0.14), lineMatPad);
-        line.position.set(pad.x, 0.1, lz);
+        line.position.set(pad.x, 0.125, lz);
         g.add(line);
       }
       mergeStaticGroup(g);
@@ -1664,7 +1667,7 @@ export class GameEngine {
       new THREE.CylinderGeometry(5, 5, 0.08, 24),
       new THREE.MeshStandardMaterial({ map: createConcreteTexture(maxAniso), color: '#8f96a0', roughness: 0.88 })
     );
-    heliPad.position.set(86, 0.04, -28);
+    heliPad.position.set(86, 0.09, -28); // topo 0,13 > pad 0,12
     runway.add(heliPad);
     const hTex = createSignTexture('H', '#374151', '#facc15', maxAniso);
     const hMark = new THREE.Mesh(
@@ -1672,7 +1675,7 @@ export class GameEngine {
       new THREE.MeshBasicMaterial({ map: hTex, transparent: true })
     );
     hMark.rotation.x = -Math.PI / 2;
-    hMark.position.set(86, 0.1, -28);
+    hMark.position.set(86, 0.145, -28);
     runway.add(hMark);
     this.scene.add(runway);
     this.farGroups.push({ group: runway, x: 88, z: -42, range: 700 });
@@ -1714,11 +1717,11 @@ export class GameEngine {
       if (e.level < 0) {
         level = d < nearD ? 0 : d < midD ? 1 : d < farD ? 2 : 3;
       } else if (e.level === 0) {
-        level = d > midD + 42 ? 2 : d > nearD + 36 ? 1 : 0;
+        level = d > midD + 14 ? 2 : d > nearD + 10 ? 1 : 0;
       } else if (e.level === 1) {
-        level = d < nearD - 36 ? 0 : d > midD + 42 ? 2 : 1;
+        level = d < nearD - 8 ? 0 : d > midD + 14 ? 2 : 1;
       } else if (e.level === 2) {
-        level = d < nearD - 36 ? 0 : d < midD - 42 ? 1 : d > farD ? 3 : 2;
+        level = d < nearD - 8 ? 0 : d < midD - 14 ? 1 : d > farD ? 3 : 2;
       } else {
         level = d < farD - 70 ? 2 : 3;
       }
@@ -2047,11 +2050,16 @@ export class GameEngine {
       this.scene.add(roadNS);
     }
     for (const rz of ROAD_COORDS) {
-      const roadEW = new THREE.Mesh(
-        scaleBoxUvRotated(new THREE.BoxGeometry(224, 0.08, 11), 224 / 6, 11 / 6), roadMat);
-      roadEW.position.set(0, 0.06, rz);
-      roadEW.receiveShadow = true;
-      this.scene.add(roadEW);
+      // Segmentos fora das bandas NS: cruzamento com UM asfalto só
+      // (dois topos idênticos a 0,10 = z-fighting/piscar no cruzamento)
+      for (const [a, b] of [[-112, -65.5], [-54.5, -5.5], [5.5, 54.5], [65.5, 112]] as const) {
+        const len = b - a;
+        const roadEW = new THREE.Mesh(
+          scaleBoxUvRotated(new THREE.BoxGeometry(len, 0.08, 11), len / 6, 11 / 6), roadMat);
+        roadEW.position.set((a + b) / 2, 0.06, rz);
+        roadEW.receiveShadow = true;
+        this.scene.add(roadEW);
+      }
     }
     {
       // Faixas: dupla amarela na avenida central, tracejado nas demais
@@ -2098,7 +2106,7 @@ export class GameEngine {
           new THREE.BoxGeometry(vertical ? 0.3 : w, 0.26, vertical ? d : 0.3), curbEdgeMat);
         const ex = vertical ? x + (x > 0 && ROAD_COORDS.some((r) => Math.abs(x - 6.75 - r) < 0.1) ? -1.1 : 1.1) : x;
         const ez = vertical ? z : z + (ROAD_COORDS.some((r) => Math.abs(z - 6.75 - r) < 0.1) ? -1.1 : 1.1);
-        edge.position.set(vertical ? ex : x, 0.03, vertical ? z : ez);
+        edge.position.set(vertical ? ex : x, 0.005, vertical ? z : ez); // topo 0,135 < calçada 0,16
         gWalk.add(edge);
       };
       const spansZ: [number, number][] = [[-93, -68], [-52, -8], [8, 52], [68, 103]];
@@ -2121,17 +2129,17 @@ export class GameEngine {
         map: createConcreteTexture(maxAniso), color: '#cfc8b8', roughness: 0.9,
       });
       const curbYellow = new THREE.MeshStandardMaterial({ color: '#a8893a', roughness: 0.85 });
-      const gutterMat = new THREE.MeshStandardMaterial({ color: '#4a463f', roughness: 0.95 });
+      const gutterMat = new THREE.MeshStandardMaterial({ color: '#4a463f', roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
       const crossMat = new THREE.MeshStandardMaterial({
         map: createCrosswalkTexture(maxAniso), transparent: true, roughness: 0.85,
-        polygonOffset: true, polygonOffsetFactor: -1,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
       });
       const tactileMat = new THREE.MeshStandardMaterial({
         map: createTactileTexture(maxAniso), roughness: 0.85,
       });
       const manholeMat = new THREE.MeshStandardMaterial({
         map: createManholeTexture(maxAniso), transparent: true, roughness: 0.8,
-        polygonOffset: true, polygonOffsetFactor: -1,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
       });
       const bx = (x: number, y: number, z: number, w: number, h: number, d: number, m: THREE.Material) => {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
@@ -2154,13 +2162,13 @@ export class GameEngine {
       for (const rx of ROAD_COORDS) {
         for (const side of [-5.85, 5.85]) {
           for (const [a, b] of spans) {
-            bx(rx + side, 0.04, (a + b) / 2, 0.55, 0.24, b - a, curbMat);
+            bx(rx + side, 0.01, (a + b) / 2, 0.55, 0.24, b - a, curbMat); // topo 0,13
             bx(rx + side * 0.93, 0.105, (a + b) / 2, 0.5, 0.03, b - a, gutterMat);
           }
           // Meio-fio amarelo perto das esquinas
           for (const rz of ROAD_COORDS) {
-            bx(rx + side, 0.045, rz - 9.5, 0.57, 0.25, 5, curbYellow);
-            bx(rx + side, 0.045, rz + 9.5, 0.57, 0.25, 5, curbYellow);
+            bx(rx + side, 0.055, rz - 9.5, 0.57, 0.25, 5, curbYellow); // topo 0,18
+            bx(rx + side, 0.055, rz + 9.5, 0.57, 0.25, 5, curbYellow);
           }
         }
       }
@@ -2168,7 +2176,7 @@ export class GameEngine {
       for (const rz of ROAD_COORDS) {
         for (const side of [-5.85, 5.85]) {
           for (const [a, b] of spansX) {
-            bx((a + b) / 2, 0.04, rz + side, b - a, 0.24, 0.55, curbMat);
+            bx((a + b) / 2, 0.01, rz + side, b - a, 0.24, 0.55, curbMat); // topo 0,13
             bx((a + b) / 2, 0.105, rz + side * 0.93, b - a, 0.03, 0.5, gutterMat);
           }
         }
@@ -2195,11 +2203,11 @@ export class GameEngine {
       // gasta, polygonOffset pra não cintilar com o asfalto.
       const stopMat = new THREE.MeshStandardMaterial({
         color: '#d8d2c0', roughness: 0.9, transparent: true, opacity: 0.72,
-        polygonOffset: true, polygonOffsetFactor: -2,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
       });
       const arrowMat = new THREE.MeshStandardMaterial({
         map: createRoadArrowTexture(maxAniso), transparent: true,
-        roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2,
+        roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
         depthWrite: false,
       });
       const approach = (axis: 'x' | 'z', road: number, cross: number, dir: 1 | -1) => {
@@ -2861,7 +2869,7 @@ export class GameEngine {
     g.add(calcadaoMesh);
     const tactileStrip = new THREE.Mesh(
       scaleBoxUvRotated(new THREE.BoxGeometry(168, 0.05, 0.55), 168 / 1.1, 0.5),
-      new THREE.MeshStandardMaterial({ map: createTactileTexture(maxAniso), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1 })
+      new THREE.MeshStandardMaterial({ map: createTactileTexture(maxAniso), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
     );
     tactileStrip.position.set(190, 0.2, -8.35);
     g.add(tactileStrip);
@@ -3064,10 +3072,10 @@ export class GameEngine {
       scaleBoxUvRotated(new THREE.BoxGeometry(30, 0.08, 7), 30 / 14, 0.65),
       smoothAsphaltMaterial(maxAniso)
     );
-    parking.position.set(28, 0.04, -8);
+    parking.position.set(28, 0.07, -8); // topo 0,11
     parking.receiveShadow = true;
     g.add(parking);
-    for (let i = 0; i < 8; i++) box(15.5 + i * 3.6, 0.1, -8, 0.14, 0.04, 5.6, mat('#cfc9b8', 0.85));
+    for (let i = 0; i < 8; i++) box(15.5 + i * 3.6, 0.125, -8, 0.14, 0.04, 5.6, mat('#cfc9b8', 0.85));
     // Vagas marcadas de serviço/Morro: pad de asfalto + linhas de vaga
     // (carro parado só aqui; calçada e calçadão livres)
     for (const pad of PARKING_PADS) {
@@ -3076,17 +3084,17 @@ export class GameEngine {
         scaleBoxUv(new THREE.BoxGeometry(pad.w, 0.07, pad.d), pad.w / 11, pad.d / 14),
         smoothAsphaltMaterial(maxAniso)
       );
-      padMesh.position.set(pad.x, 0.045, pad.z);
+      padMesh.position.set(pad.x, 0.075, pad.z); // topo 0,11
       padMesh.receiveShadow = true;
       g.add(padMesh);
       const lineMatPad = mat('#cfc9b8', 0.85);
       for (let i = 0; i <= pad.bays; i++) {
         if (pad.bayAxis === 'z') {
           const lz = pad.z - pad.d / 2 + (pad.d / pad.bays) * i;
-          box(pad.x, 0.1, lz, pad.w - 0.6, 0.04, 0.14, lineMatPad);
+          box(pad.x, 0.125, lz, pad.w - 0.6, 0.04, 0.14, lineMatPad);
         } else {
           const lx = pad.x - pad.w / 2 + (pad.w / pad.bays) * i;
-          box(lx, 0.1, pad.z, 0.14, 0.04, pad.d - 0.6, lineMatPad);
+          box(lx, 0.125, pad.z, 0.14, 0.04, pad.d - 0.6, lineMatPad);
         }
       }
     }
@@ -3147,7 +3155,7 @@ export class GameEngine {
     g.add(boardwalk);
     const beachTactile = new THREE.Mesh(
       scaleBoxUv(new THREE.BoxGeometry(0.55, 0.05, 456), 0.5, 456 / 1.1),
-      new THREE.MeshStandardMaterial({ map: createTactileTexture(maxAniso), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1 })
+      new THREE.MeshStandardMaterial({ map: createTactileTexture(maxAniso), roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
     );
     beachTactile.position.set(1940.8, 0.11, 1700);
     g.add(beachTactile);
@@ -7958,21 +7966,21 @@ export class GameEngine {
           const capTier = this.qualityMode === 'leve' ? 0 : this.qualityMode === 'bonito' ? 2 : 1;
           // DPR adaptativo primeiro: resolução cai antes de travar e
           // volta quando sobra (qualidade salva continua sendo o teto)
-          if (this.fpsAvg < 45 && this.dprScale > 0.7) {
-            this.dprScale = Math.max(0.7, this.dprScale - 0.1);
-            this.qualityCooldown = 2.5;
-            this.applyQualityTier();
-          } else if (this.fpsAvg > 57 && this.dprScale < 1) {
-            this.dprScale = Math.min(1, this.dprScale + 0.1);
-            this.qualityCooldown = 3;
-            this.applyQualityTier();
-          } else if (this.qualityTier > 0 && this.fpsAvg < 32) {
+          if (this.fpsAvg < 35 && this.dprScale > 0.7) {
+            this.dprScale = Math.max(0.7, this.dprScale - 0.05);
+            this.qualityCooldown = 6;
+            this.applyQualityTier(false);
+          } else if (this.fpsAvg > 58 && this.dprScale < 1) {
+            this.dprScale = Math.min(1, this.dprScale + 0.05);
+            this.qualityCooldown = 12;
+            this.applyQualityTier(false);
+          } else if (this.qualityTier > 0 && this.fpsAvg < 26) {
             this.qualityTier -= 1;
-            this.qualityCooldown = 5;
+            this.qualityCooldown = 10;
             this.applyQualityTier();
-          } else if (this.qualityTier < capTier && this.fpsAvg > 54) {
+          } else if (this.qualityTier < capTier && this.fpsAvg > 58) {
             this.qualityTier += 1;
-            this.qualityCooldown = 8;
+            this.qualityCooldown = 15;
             this.applyQualityTier();
           } else {
             this.qualityCooldown = 2.5;
@@ -10255,7 +10263,8 @@ export class GameEngine {
         const cx = this.playerX + _forward.x * d + rightX * shoulderOffset;
         const cz = this.playerZ + _forward.z * d + rightZ * shoulderOffset;
         const cy = camYAt(d);
-        const inBuilding = WORLD_LOCATIONS.some(
+        const inTower = Math.abs(cx - 96) < 2.85 && Math.abs(cz + 60) < 2.85 && cy < 11.4;
+        const inBuilding = inTower || WORLD_LOCATIONS.some(
           (loc) =>
             loc.id !== 'aeroporto' && loc.id !== 'morro_esperanca' &&
             Math.abs(cx - loc.x) < loc.width / 2 + 0.35 &&

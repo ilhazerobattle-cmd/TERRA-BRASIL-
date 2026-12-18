@@ -6,8 +6,8 @@ import {
 } from './worldLogic';
 import { MINI_FAVELAS, MINI_FAVELA_HOUSES, WORLD_LOCATIONS, VERSION_MARK } from './worldData';
 
-test('marca v2.8 sem-placa', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil sem-placa · 17/12');
+test('marca v2.9 parede-solida', () => {
+  assert.equal(VERSION_MARK, 'terra-brasil parede-solida · 17/12');
 });
 
 test('altura unica = topo desenhado (carro/pe nao afunda)', () => {
@@ -15,7 +15,7 @@ test('altura unica = topo desenhado (carro/pe nao afunda)', () => {
   assert.equal(groundHeightAt(6.75, 30), 0.16); // calcada elevada
   assert.equal(isSidewalkAt(6.75, 30), true);
   assert.equal(isSidewalkAt(0, 30), false);
-  assert.equal(groundHeightAt(-68.3, 24), 0.08); // vaga hospital
+  assert.equal(groundHeightAt(-68.3, 24), 0.11); // vaga hospital
   assert.equal(groundHeightAt(500, 0), 0.055); // rodovia
   assert.equal(groundHeightAt(190, -10.5), 0.18); // calcadao do Morro
   assert.equal(groundHeightAt(159, -25), 0.145); // quadra

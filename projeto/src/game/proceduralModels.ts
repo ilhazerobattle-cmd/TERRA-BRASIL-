@@ -1132,7 +1132,7 @@ function buildShopInterior(
   box(0, 3.3, hd, 3.4, 0.6, 0.38, wallMat); // verga sobre a porta
   // Revestimento interno claro + faixa da cor da loja
   box(0, 1.8, -hd + 0.22, hf * 2 - 0.4, 3.6, 0.06, innerMat);
-  box(0, 2.95, -hd + 0.27, hf * 2 - 0.4, 0.35, 0.06, accentMat);
+  box(0, 2.95, -hd + 0.31, hf * 2 - 0.4, 0.35, 0.06, accentMat);
   box(-hf + 0.22, 1.8, 0, 0.06, 3.6, hd * 2 - 0.4, innerMat);
   box(hf - 0.22, 1.8, 0, 0.06, 3.6, hd * 2 - 0.4, innerMat);
   // Vitrines de vidro na frente (dá pra ver dentro)
@@ -1140,8 +1140,8 @@ function buildShopInterior(
     color: '#bae6fd', transparent: true, opacity: 0.35, roughness: 0.1, metalness: 0.3,
   });
   const vitW = Math.max(0.8, segW - 1.2);
-  box(-1.5 - segW / 2, 1.7, hd + 0.21, vitW, 2.0, 0.06, glassMat);
-  box(1.5 + segW / 2, 1.7, hd + 0.21, vitW, 2.0, 0.06, glassMat);
+  box(-1.5 - segW / 2, 1.7, hd + 0.27, vitW, 2.0, 0.06, glassMat);
+  box(1.5 + segW / 2, 1.7, hd + 0.27, vitW, 2.0, 0.06, glassMat);
 
   // Porta automática: duas folhas de vidro que deslizam + sensor em cima
   const frameMat = shopMat('#334155');
@@ -1175,7 +1175,7 @@ function buildShopInterior(
     new THREE.PlaneGeometry(Math.min(hf * 1.5, 7), 1.15),
     new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.4, emissive: '#ffffff', emissiveIntensity: 0.25, emissiveMap: signTex })
   );
-  sign.position.set(0, 2.35, -hd + 0.32);
+  sign.position.set(0, 2.35, -hd + 0.38);
   g.add(sign);
 
   // Balcão + atendente atrás
@@ -1783,7 +1783,7 @@ export function createBuildingGroup(
       (loc.width + 1.2) / 5.8, (loc.depth + 1.2) / 5.8),
     new THREE.MeshStandardMaterial({ map: createConcreteTexture(anisotropy), roughness: 0.9 })
   );
-  base.position.y = enterable ? 0.07 : 0.175;
+  base.position.y = enterable ? 0.02 : 0.175; // topo 0,09 < piso interno 0,14 (sem z-fight)
   base.receiveShadow = true;
   group.add(base);
 
@@ -1829,7 +1829,7 @@ export function createBuildingGroup(
       frame.position.set(x, y, z);
       frame.rotation.y = rotY;
       group.add(frame);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.94, 1.24, 0.12), facadeWindowMat);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.94, 1.24, 0.22), facadeWindowMat);
       glass.position.set(x, y, z);
       glass.rotation.y = rotY;
       group.add(glass);
