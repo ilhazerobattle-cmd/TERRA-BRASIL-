@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { MapPin, Navigation, Search, Target, X } from 'lucide-react';
 import { MissionDef, WorldLocation } from '../game/types';
 import { HIGHWAYS, MISSIONS, REGIONS, RIVER, WORLD_LOCATIONS } from '../game/worldData';
+import { BAIRROS_CEARA, MISSOES_HISTORIA } from '../game/historia';
 import { distance2D, housePrice, searchLocations } from '../game/worldLogic';
 
 interface SearchModalProps {
@@ -177,7 +178,7 @@ export function SearchModal({
                 : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
             }`}
           >
-            Missões da Cidade ({MISSIONS.length})
+            Missões da Cidade ({MISSOES_HISTORIA.length + MISSIONS.length})
           </button>
           <button
             type="button"
@@ -232,8 +233,24 @@ export function SearchModal({
                 </button>
               ))}
             </div>
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+              {BAIRROS_CEARA.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    const loc = WORLD_LOCATIONS[0];
+                    onSelectGps({ ...loc, name: b.nome, interactX: b.x, interactZ: b.z });
+                    onClose();
+                  }}
+                  className="rounded-md bg-emerald-900 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-800"
+                >
+                  🪧 Bairro {b.nome} · {Math.round(Math.hypot(b.x - playerX, b.z - playerZ))} m
+                </button>
+              ))}
+            </div>
             <p className="mt-2 text-center text-xs text-stone-400">
-              Toque numa cidade pra marcar a rota no GPS. Rodovias ligam Vila Brasil, Porto das
+              Toque numa cidade ou bairro pra marcar a rota no GPS. Rodovias ligam Vila Brasil, Porto das
               Palmeiras, Santa Rita do Sertão e Serra Verde.
             </p>
           </div>
@@ -367,7 +384,7 @@ export function SearchModal({
               </button>
             </div>
 
-            {MISSIONS.map((m) => {
+            {[...MISSOES_HISTORIA, ...MISSIONS].map((m) => {
               const isActive = activeMission?.id === m.id;
               return (
                 <div

@@ -4,7 +4,8 @@ import {
   HUDStateSnapshot,
   WorldLocation,
 } from './game/types';
-import { DEFAULT_PROFILE, MISSIONS, VERSION_MARK } from './game/worldData';
+import { DEFAULT_PROFILE, VERSION_MARK } from './game/worldData';
+import { MISSOES_HISTORIA, PROTAGONISTA } from './game/historia';
 import { GameHUD } from './components/GameHUD';
 import { JobsPanel } from './components/JobsPanel';
 import { SearchModal } from './components/SearchModal';
@@ -37,7 +38,7 @@ const INITIAL_HUD: HUDStateSnapshot = {
   nearbyLocation: null,
   nearbyVehicle: null,
   nearbyNpc: null,
-  activeMission: MISSIONS[0],
+  activeMission: MISSOES_HISTORIA[0],
   activeMissionStepIndex: 0,
   gpsTarget: null,
   gpsDistance: null,
@@ -61,7 +62,10 @@ const INITIAL_HUD: HUDStateSnapshot = {
   jobProgress: {},
   activeJobId: null,
   versionMark: VERSION_MARK,
-  regionName: 'Vila Brasil',
+  regionName: 'Lagoa do Mato',
+  protagonistName: PROTAGONISTA.nome,
+  bairroName: PROTAGONISTA.bairro,
+  storyChoice: null,
   sirenOn: false,
   isEmergencyVehicle: false,
   isCrouching: false,
@@ -274,6 +278,7 @@ export default function App() {
           onSurrender={() => engineRef.current?.surrenderToPolice()}
           onPayBail={() => engineRef.current?.payPrisonBail()}
           onWakeDeath={() => engineRef.current?.wakeFromDeath()}
+          onStoryChoice={(id) => engineRef.current?.chooseStory(id)}
         />
       )}
 
@@ -294,6 +299,8 @@ export default function App() {
           onBankTransfer={(mode, amt) => engineRef.current?.bankTransfer(mode, amt) ?? { success: false, message: 'Banco indisponível.' }}
           onTransferNpc={(name, amt) => engineRef.current?.transferToNpc(name, amt) ?? { success: false, message: 'Banco indisponível.' }}
           clockLabel={hud.clock}
+          respect={hud.respect}
+          protagonistName={hud.protagonistName}
           weatherLabel={hud.weather === 'sol' ? '☀️ Sol' : hud.weather === 'chuva' ? '🌧️ Chuva' : '🌫️ Neblina'}
         />
       )}

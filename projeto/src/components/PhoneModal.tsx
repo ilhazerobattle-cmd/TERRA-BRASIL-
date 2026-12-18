@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Landmark, MapPin, MessageCircle, Mic, Phone, Plane, RefreshCcw, Send, Settings, Target, Users, Video, Wifi, X } from 'lucide-react';
 import { MISSIONS } from '../game/worldData';
+import { MISSOES_HISTORIA, PROTAGONISTA } from '../game/historia';
 
 interface Contact { id: string; name: string; role: string; emoji: string; color: string; lines: string[]; reply: string }
 const CONTACTS: Contact[] = [
@@ -28,6 +29,9 @@ const CONTACTS: Contact[] = [
   { id: 'imobiliaria', name: 'Imobiliária Lar Brasil', role: 'Casas à venda', emoji: '🏠', color: '#0369a1',
     lines: ['Imobiliária Lar Brasil, boa tarde!', 'Temos casas na Vila, na praia e no sertão.', 'Busca a casa no GPS e compra na porta dela.'],
     reply: 'Te mando as opções de casa. 🏠' },
+  { id: 'professora', name: 'Professora Marta', role: 'Escola SEJA · Lagoa do Mato', emoji: '🎓', color: '#7c3aed',
+    lines: ['Cauã, a aula do SEJA vai começar!', 'Traz o caderno que hoje tem leitura e conta.', 'Nunca é tarde pra estudar, meu filho.'],
+    reply: 'Te espero na sala, Cauã! 🎓' },
   { id: 'amigo', name: 'Marquinhos', role: 'Amigo da Vila', emoji: '😎', color: '#16a34a',
     lines: ['E aí, meu parceiro!', 'Bora jogar uma bola na quadra do Morro?', 'Depois a gente passa no shopping.'],
     reply: 'Fechou! Te encontro na quadra. ⚽' },
@@ -143,6 +147,8 @@ export function PhoneModal(props: {
   onTransferNpc: (name: string, amount: number) => { success: boolean; message: string };
   clockLabel?: string;
   weatherLabel?: string;
+  respect?: number;
+  protagonistName?: string;
 }) {
   const [data, setData] = useState<PhoneData>(load);
   const [tab, setTab] = useState<'inicio' | 'contatos' | 'mensagens' | 'missoes' | 'insta' | 'camera' | 'voz' | 'banco' | 'mapa' | 'config'>('inicio');
@@ -480,16 +486,17 @@ export function PhoneModal(props: {
               )}
               {tab === 'missoes' && (
                 <div className="flex flex-col gap-2">
-                  {MISSIONS.slice(0, 8).map((m) => (
+                  {[...MISSOES_HISTORIA, ...MISSIONS].slice(0, 8).map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-2xl bg-stone-900 p-3">
                       <div className="flex-1">
                         <div className="text-sm font-bold">🎯 {m.title}</div>
-                        <div className="text-xs text-stone-400">{m.giver} · recompensa R$ {m.rewardCash}</div>
+                        <div className="text-xs text-stone-400">{m.giver} · recompensa R$ {m.rewardCash}{(m.rewardRespect ?? 0) > 0 ? ` · ⭐+${m.rewardRespect} respeito` : ''}</div>
                       </div>
                       <button type="button" className="rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-stone-950"
                         onClick={() => { props.onAcceptMission(m.id); props.onClose(); }}>Aceitar</button>
                     </div>
                   ))}
+                  <p className="text-xs text-stone-400" data-testid="phone-respect">⭐ Respeito do {props.protagonistName ?? PROTAGONISTA.nome}: <b className="text-amber-300">{props.respect ?? 0}</b> — ganha cumprindo as missões da história.</p>
                   <p className="text-xs text-stone-500">Trabalhos (SAMU, bombeiro, entregador…) ficam no painel de Trabalhos do jogo.</p>
                 </div>
               )}

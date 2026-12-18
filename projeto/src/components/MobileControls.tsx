@@ -71,6 +71,7 @@ const ACTION_LABEL_MAP: Record<CharacterActionState, string> = {
   morto: 'Morto',
   mancando: 'Mancando',
   sentado_preso: 'Na cela',
+  pedalar: 'Pedalando',
 };
 
 export function MobileControls({

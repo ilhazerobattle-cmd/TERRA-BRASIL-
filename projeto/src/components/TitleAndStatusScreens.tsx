@@ -1,5 +1,6 @@
 import { HUDStateSnapshot } from '../game/types';
 import { VERSION_MARK } from '../game/worldData';
+import { PROTAGONISTA } from '../game/historia';
 
 interface TitleScreenProps {
   onStart: () => void;
@@ -114,9 +115,12 @@ export function TitleScreen({
             <rect x="8" y="138" width="520" height="8" rx="4" fill="url(#brRibbon)" />
           </svg>
 
+          <p className="title-desc" data-testid="story-intro">
+            🎓 {PROTAGONISTA.intro}
+          </p>
           <p className="title-desc">
-            Médico do SAMU, bombeiro 193, trabalhos do Brasil, praia e cidade
-            viva. Arraste a tela pra mover a câmera.
+            Missões da história, bicicleta, feira, rodoviária, sertão e praia —
+            mais trabalhos do Brasil e cidade viva. Arraste a tela pra mover a câmera.
           </p>
           <p data-testid="version-mark-title" className="title-mark">
             {VERSION_MARK}

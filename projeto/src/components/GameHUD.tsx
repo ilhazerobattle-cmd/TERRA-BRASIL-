@@ -71,6 +71,7 @@ interface GameHUDProps {
   onSurrender: () => void;
   onPayBail: () => void;
   onWakeDeath: () => void;
+  onStoryChoice: (choiceId: string) => void;
 }
 
 const ACTION_LABELS: Record<CharacterActionState, string> = {
@@ -103,6 +104,7 @@ const ACTION_LABELS: Record<CharacterActionState, string> = {
   morto: 'Morto',
   mancando: 'Mancando',
   sentado_preso: 'Na cela',
+  pedalar: 'Pedalando',
 };
 
 export function GameHUD({
@@ -136,6 +138,7 @@ export function GameHUD({
   onSurrender,
   onPayBail,
   onWakeDeath,
+  onStoryChoice,
 }: GameHUDProps) {
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [missionOpen, setMissionOpen] = useState(false);
@@ -267,6 +270,25 @@ export function GameHUD({
         </div>
       )}
 
+      {hud.storyChoice && (
+        <div data-testid="story-choice" className="pointer-events-auto fixed bottom-24 left-1/2 z-30 w-[min(420px,94vw)] -translate-x-1/2 rounded-2xl border border-amber-300/70 bg-black/75 px-4 py-3 text-center text-white shadow-2xl backdrop-blur-sm">
+          <div className="font-display-gta text-base tracking-wider text-amber-300">🎓 {hud.storyChoice.prompt}</div>
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+            {hud.storyChoice.options.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`story-choice-${opt.id}`}
+                {...press((el) => { el.blur(); onStoryChoice(opt.id); })}
+                className="flex-1 rounded-full border border-amber-200 bg-amber-500/90 px-3 py-2 font-hud text-sm font-black text-stone-950 shadow active:scale-95"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {hud.arrestLabel && (
         <div data-testid="arrest-banner" className="pointer-events-none fixed left-1/2 top-14 z-30 -translate-x-1/2 whitespace-nowrap rounded-full border border-sky-300/70 bg-blue-950/75 px-4 py-1.5 text-center font-hud text-sm font-black text-white shadow-lg backdrop-blur-sm">
           🚔 {hud.arrestLabel}
@@ -336,11 +358,17 @@ export function GameHUD({
                   <span className="font-mono-num text-cyan-300">{hud.gpsDistance}m</span>
                 )}
                 <span className="font-mono-num text-emerald-400">+R${hud.activeMission.rewardCash}</span>
+                {(hud.activeMission.rewardRespect ?? 0) > 0 && (
+                  <span className="font-mono-num text-amber-300">⭐+{hud.activeMission.rewardRespect}</span>
+                )}
                 <span aria-hidden className="text-amber-300">{missionOpen ? '▴' : '▾'}</span>
+              </span>
+              <span data-testid="mission-objective" className="mt-0.5 block whitespace-normal text-[10px] font-semibold leading-tight text-amber-100">
+                {activeStep.label}
               </span>
               {missionOpen && (
                 <span className="mt-0.5 block whitespace-normal text-[10px] leading-tight text-stone-200">
-                  {activeStep.label}
+                  {hud.activeMission.giver} · {hud.activeMission.description}
                 </span>
               )}
             </button>
@@ -461,6 +489,9 @@ export function GameHUD({
           <div className="hud-cash mt-0.5 flex flex-col items-end gap-[5px]">
             <div className="font-display-gta hud-text-stroke text-base leading-none tracking-wide text-emerald-400 font-mono-num">
               R$ {hud.cash}
+            </div>
+            <div data-testid="hud-respect" className="hud-text-stroke whitespace-nowrap text-[9px] font-bold leading-none text-amber-300 font-mono-num">
+              ⭐ Respeito {hud.respect} · {hud.protagonistName ?? 'Cauã Bezerra'}
             </div>
             <div className="hud-text-stroke whitespace-nowrap text-[9px] font-bold leading-none text-amber-200 font-mono-num">
               {hud.weather === 'chuva' ? '🌧️ Chuva' : hud.weather === 'neblina' ? '🌫️ Neblina' : (parseInt(hud.clock) >= 18 || parseInt(hud.clock) < 6) ? '🌙 Noite' : '☀️ Sol'} {hud.clock}
@@ -602,7 +633,7 @@ export function GameHUD({
               {...press((el) => { el.blur(); onToggleVehicle(); })}
               className="rounded-full border border-cyan-400/70 bg-black/55 px-2.5 py-1 text-[10px] font-bold text-cyan-200 whitespace-nowrap backdrop-blur-sm"
             >
-              [F] Dirigir {hud.nearbyVehicle.name}
+              [F] {hud.nearbyVehicle.kind === 'bicicleta' ? 'Pedalar' : 'Dirigir'} {hud.nearbyVehicle.name}
             </button>
           )}
 
@@ -613,7 +644,7 @@ export function GameHUD({
               {...press((el) => { el.blur(); onToggleVehicle(); })}
               className="rounded-full border border-white/20 bg-black/55 px-2.5 py-1 text-[10px] font-bold text-stone-100 whitespace-nowrap backdrop-blur-sm"
             >
-              [F] Sair de {hud.currentVehicleName}
+              [F] {hud.currentVehicleKind === 'bicicleta' ? 'Largar a bicicleta' : `Sair de ${hud.currentVehicleName}`}
             </button>
           )}
 
