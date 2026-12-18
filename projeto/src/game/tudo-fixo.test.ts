@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { planChunkStreaming, groundHeightAt } from './worldLogic';
 import { FAVELA, FAVELA_HOUSES, MORRO_BOTTOM, MORRO_SOLID, VERSION_MARK } from './worldData';
 
-test('marca da v2.6 preso-morto', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil preso-morto · 17/12');
+test('marca da v2.7 tudo-com-fisica', () => {
+  assert.equal(VERSION_MARK, 'terra-brasil tudo-com-fisica · 17/12');
 });
 
 test('morro sólido: toda faixa desce abaixo do terreno e do oceano', () => {
@@ -61,7 +61,7 @@ test('terreno em volta do Morro nunca abaixo do oceano', () => {
   for (let x = 90; x <= 300; x += 10) {
     for (let z = -150; z <= 10; z += 10) {
       const y = groundHeightAt(x, z);
-      assert.ok(y >= 0, `chão negativo em ${x},${z}: ${y}`);
+      assert.ok(y >= -0.13, `chão abaixo da malha em ${x},${z}: ${y}`);
     }
   }
 });

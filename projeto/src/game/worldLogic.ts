@@ -1,8 +1,13 @@
 import {
   FAVELA,
   FAVELA_HOUSES,
+  MINI_FAVELAS,
+  MINI_FAVELA_HOUSES,
+  MINI_FAVELA_W,
+  MINI_FAVELA_D,
   favelaStairY,
   HIGHWAYS,
+  PARKING_PADS,
   RADIO_STATIONS,
   REGIONS,
   RIVER,
@@ -116,10 +121,153 @@ export function favelaGroundHeightAt(x: number, z: number): number | null {
   return 9.6;
 }
 
+/**
+ * ALTURA ÚNICA DA SUPERFÍCIE (v2.7 tudo-com-fisica, reclamação do
+ * Gilberto: "os carros tá fundo, estou atravessando a grama a terra").
+ * Causa: a física usava y=0 na cidade, mas o asfalto desenhado fica
+ * com topo em 0,10 e a praça/calçada em 0,04 — carro e pé afundavam
+ * 10 cm. No campo, a malha do terreno tem vértices a cada 10 m e a
+ * física usava a altura analítica: em ladeira o chão desenhado e o
+ * chão da física divergiam até metros (atravessava a terra).
+ * Agora groundHeightAt = topo EXATO do que é desenhado:
+ * asfalto 0,10 · praça/região 0,04 · vaga 0,08 · rodovia 0,055 ·
+ * ponte 0,37 · favela (calçadão 0,18/quadra 0,145/rua 0,14/beco
+ * +0,065) · areia da praia pelo mesmo perfil · terreno = bilinear
+ * dos vértices da malha (TERRAIN_SEG), igual ao desenho.
+ */
+export const TERRAIN_SEG = 30; // vértices a cada 10 m no pedaço de 300 m
+
+/** Altura do vértice da malha do terreno (engine usa a MESMA). */
+export function terrainVertexHeightAt(wx: number, wz: number): number {
+  if (wx > 98 && wx < 282 && wz > -142 && wz < 0) return -0.12;
+  return naturalGroundHeightAt(wx, wz) - 0.07;
+}
+
+export function terrainMeshHeightAt(x: number, z: number): number {
+  const step = 300 / TERRAIN_SEG;
+  const gx = Math.floor(x / step) * step;
+  const gz = Math.floor(z / step) * step;
+  const fx = (x - gx) / step;
+  const fz = (z - gz) / step;
+  const h00 = terrainVertexHeightAt(gx, gz);
+  const h10 = terrainVertexHeightAt(gx + step, gz);
+  const h01 = terrainVertexHeightAt(gx, gz + step);
+  const h11 = terrainVertexHeightAt(gx + step, gz + step);
+  return (
+    h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz) +
+    h01 * (1 - fx) * fz + h11 * fx * fz
+  );
+}
+
+/**
+ * Calçada brasileira elevada (topo 0,16, meio-fio de 6 cm sobre o
+ * asfalto): faixa de 2,5 m ao lado das ruas da Vila Brasil e das
+ * ruas cruzadas das cidades/vilarejos. Esquina fica livre (rampa).
+ * Carro não sobe: engine bloqueia entrar na faixa dirigindo.
+ */
+export function isSidewalkAt(x: number, z: number): boolean {
+  const inStrip = (d: number) => d > ROAD_HALF_WIDTH && d <= ROAD_HALF_WIDTH + 2.5;
+  if (Math.abs(x) <= 115 && z >= -94 && z <= 104) {
+    for (const r of ROAD_COORDS) {
+      if (inStrip(Math.abs(x - r)) && z >= -93 && z <= 103 &&
+          !ROAD_COORDS.some((c) => Math.abs(z - c) <= 8)) return true;
+      if (inStrip(Math.abs(z - r)) && Math.abs(x) <= 112 &&
+          !ROAD_COORDS.some((c) => Math.abs(x - c) <= 8)) return true;
+    }
+    return false;
+  }
+  for (const r of REGIONS) {
+    if (r.name === 'Vila Brasil' || r.kind === 'favela') continue;
+    const size = r.kind === 'cidade' ? 210 : 150;
+    if (Math.abs(x - r.x) > size / 2 || Math.abs(z - r.z) > (size * 0.9) / 2) continue;
+    if (inStrip(Math.abs(z - r.z)) && Math.abs(x - r.x) > 8) return true;
+    if (inStrip(Math.abs(x - r.x)) && Math.abs(z - r.z) > 8) return true;
+  }
+  return false;
+}
+
 export function groundHeightAt(x: number, z: number): number {
+  // Calçadão/rua de entrada do Morro (parte fora do retângulo da favela)
+  if (z >= -13.3 && z <= -7.7 && x >= 104 && x <= 276) return 0.18;
+  if (Math.abs(x - 190) <= 4 && z >= -8 && z <= 2) return 0.14;
+  // Favela: topo desenhado de cada piso
   const favelaY = favelaGroundHeightAt(x, z);
-  if (favelaY !== null) return favelaY;
-  return naturalGroundHeightAt(x, z);
+  if (favelaY !== null) {
+    if (z >= -13.3 && z <= -7.7 && x >= 104 && x <= 276) return 0.18; // calçadão
+    if (x >= 146 && x <= 172 && z >= -36 && z <= -14) return 0.145; // quadra
+    if (Math.abs(x - 190) <= 4 && z >= -46 && z <= 2) return 0.14; // rua entrada
+    if (z >= -46 && z <= -38) return 0.14; // rua da base
+    for (const beco of FAVELA.becos) {
+      if (Math.abs(z - beco.z) <= 2.45 && Math.abs(x - FAVELA.stairX) > 4.6) {
+        return beco.y + 0.065; // piso do beco desenhado
+      }
+    }
+    return favelaY;
+  }
+  // Vagas marcadas (pad de asfalto, topo 0,08)
+  for (const pad of PARKING_PADS) {
+    if (Math.abs(x - pad.x) <= pad.w / 2 && Math.abs(z - pad.z) <= pad.d / 2) return 0.08;
+  }
+  // Mini-favelas (19): plataforma assentada, terraços e beco central
+  // em rampa/escada; laje da casinha só pra quem já está nela.
+  for (const f of MINI_FAVELAS) {
+    if (Math.abs(x - f.x) <= MINI_FAVELA_W / 2 && Math.abs(z - f.z) <= MINI_FAVELA_D / 2) {
+      const lz = z - f.z;
+      if (Math.abs(x - f.x) <= 2.6 && lz <= 14) {
+        // beco/escadaria central: sobe suave do nível 0 ao topo
+        const t = Math.min(1, Math.max(0, (14 - lz) / 31));
+        return f.baseY + t * 5.6;
+      }
+      for (const h of MINI_FAVELA_HOUSES) {
+        if (h.favelaId !== f.id) continue;
+        if (Math.abs(x - h.x) <= h.w / 2 && Math.abs(z - h.z) <= h.d / 2) {
+          return h.baseY + h.h + 0.25;
+        }
+      }
+      if (lz > 13.5) return f.baseY; // rua da entrada
+      if (lz > 3.5) return f.baseY;
+      if (lz > -6.5) return f.baseY + 2.8;
+      return f.baseY + 5.6;
+    }
+  }
+  // Vila Brasil: rua (0,10) · CALÇADA ELEVADA com meio-fio (0,16) ·
+  // praça/lote (0,04). Calçada refeita v2.7: faixa de 2,5 m dos dois
+  // lados de cada rua, sem fechar esquina (rampa/faixa de pedestre).
+  if (Math.abs(x) <= 115 && z >= -94 && z <= 104) {
+    for (const r of ROAD_COORDS) {
+      if (Math.abs(x - r) <= ROAD_HALF_WIDTH && z >= -93 && z <= 103) return 0.1;
+      if (Math.abs(z - r) <= ROAD_HALF_WIDTH && Math.abs(x) <= 112) return 0.1;
+    }
+    if (isSidewalkAt(x, z)) return 0.16;
+    return 0.04;
+  }
+  // Aeroporto: pista (topo 0,06) e heliponto (topo 0,08)
+  if (Math.abs(x - 88) <= 8 && z >= -102 && z <= 18) return 0.06;
+  if (Math.hypot(x - 86, z + 28) <= 5) return 0.08;
+  // Cidades/vilarejos: rua cruzada (0,10) sobre a laje (0,04)
+  for (const r of REGIONS) {
+    if (r.name === 'Vila Brasil' || r.kind === 'favela') continue;
+    const size = r.kind === 'cidade' ? 210 : 150;
+    if (Math.abs(x - r.x) <= size / 2 && Math.abs(z - r.z) <= (size * 0.9) / 2) {
+      if (Math.abs(z - r.z) <= ROAD_HALF_WIDTH || Math.abs(x - r.x) <= ROAD_HALF_WIDTH) return 0.1;
+      if (isSidewalkAt(x, z)) return 0.16;
+      return 0.04;
+    }
+  }
+  // Praia de Porto das Palmeiras: calçadão (0,095) + areia (perfil)
+  if (z >= 1470 && z <= 1930 && x >= 1928 && x <= 2045) {
+    if (x >= 1934.5 && x <= 1941.5) return 0.095;
+    const t = Math.max(0, Math.min(1, (x - 1970) / 46));
+    const smooth = t * t * (3 - 2 * t);
+    const ramp = 0.04 - smooth * 1.12;
+    const terrain = x > 1980 ? -((x - 1980) / 220) * 3.4 + 0.04 : 0.04;
+    return Math.max(ramp, terrain);
+  }
+  // Ponte sobre o rio (tabuleiro topo 0,37) e rodovia (topo 0,055)
+  if (isOnBridge(x, z) && highwayDistance(x, z) <= 7.5) return 0.37;
+  if (highwayDistance(x, z) <= 6.5) return 0.055;
+  // Campo/grama/terra/morro: exatamente a malha desenhada
+  return terrainMeshHeightAt(x, z);
 }
 
 function naturalGroundHeightAt(x: number, z: number): number {
@@ -523,6 +671,39 @@ function resolveEnterableWalls(
   };
 }
 
+/** Está dentro de alguma favela (Morro da Esperança ou mini)? */
+export function favelaAt(x: number, z: number): string | null {
+  if (x >= FAVELA.x0 && x <= FAVELA.x1 && z >= FAVELA.z0 && z <= FAVELA.z1) {
+    return 'Morro da Esperança';
+  }
+  for (const f of MINI_FAVELAS) {
+    if (Math.abs(x - f.x) <= MINI_FAVELA_W / 2 + 2 &&
+        Math.abs(z - f.z) <= MINI_FAVELA_D / 2 + 2) return f.name;
+  }
+  return null;
+}
+
+/**
+ * Altura do chão PRA VEÍCULO: nunca telhado/laje/escadaria de favela.
+ * Dentro da favela só a rua da entrada/base é dirigível; beco,
+ * terraço e laje retornam null = veículo não entra/sobe (v2.7:
+ * "não quero carros de polícia passando em cima dos teto" +
+ * "impede de subir na favela também").
+ */
+export function vehicleGroundHeightAt(x: number, z: number): number | null {
+  if (x >= FAVELA.x0 && x <= FAVELA.x1 && z >= FAVELA.z0 && z <= FAVELA.z1) {
+    if (z >= -46) return groundHeightAt(x, z); // base/quadra/rua entrada
+    return null; // beco/escadaria/terraço/laje: carro não sobe
+  }
+  for (const f of MINI_FAVELAS) {
+    if (Math.abs(x - f.x) <= MINI_FAVELA_W / 2 && Math.abs(z - f.z) <= MINI_FAVELA_D / 2) {
+      if (z - f.z > 13.5) return f.baseY; // rua da entrada
+      return null;
+    }
+  }
+  return groundHeightAt(x, z);
+}
+
 /** Caixas sólidas da favela: casinhas (abaixo da laje) + cerca da quadra. */
 export const FAVELA_SOLID_BOXES: { x: number; z: number; w: number; d: number; topY: number }[] = [
   ...FAVELA_HOUSES.map((h) => ({ x: h.x, z: h.z, w: h.w, d: h.d, topY: h.baseY + h.h })),
@@ -533,8 +714,12 @@ export const FAVELA_SOLID_BOXES: { x: number; z: number; w: number; d: number; t
   { x: 146, z: -25, w: 0.35, d: 22.4, topY: 2.7 },
   { x: 172, z: -32, w: 0.35, d: 8.4, topY: 2.7 },
   { x: 172, z: -18, w: 0.35, d: 8.4, topY: 2.7 },
-  // Checkpoint/arco: guarita, barreiras laterais e pilares solidos;
-  // passagem central (x 186..194) livre e sinalizada pra carro e a pe
+  // BARRICADA da entrada (v2.7): blocos/manilhas/pneus barrando a rua
+  // (x 184,8..195,2, z=-17) com passagem estreita de 1,6 m em
+  // x 187,2..188,8 — só pedestre/moto devagar; carro/viatura bate.
+  { x: 186.0, z: -9.5, w: 2.4, d: 1.3, topY: 1.3 },
+  { x: 192.0, z: -9.5, w: 6.4, d: 1.3, topY: 1.3 },
+  // Checkpoint/arco: guarita, barreiras laterais e pilares solidos
   { x: 183.2, z: -17, w: 2.6, d: 2.6, topY: 3.0 },
   { x: 184.6, z: -13, w: 0.5, d: 3.2, topY: 2.5 },
   { x: 195.4, z: -13, w: 0.5, d: 3.2, topY: 2.5 },
@@ -605,6 +790,32 @@ export function resolveBuildingCollisions(
   // sem fechar beco/escadaria (as caixas são só as casas e a cerca).
   if (outX > FAVELA.x0 - 4 && outX < FAVELA.x1 + 4 && outZ > FAVELA.z0 - 4 && outZ < FAVELA.z1 + 4) {
     for (const b of FAVELA_SOLID_BOXES) {
+      if (y >= b.topY - 0.55) continue;
+      const halfW = b.w / 2 + radius;
+      const halfD = b.d / 2 + radius;
+      const dx = outX - b.x;
+      const dz = outZ - b.z;
+      if (Math.abs(dx) < halfW && Math.abs(dz) < halfD) {
+        collided = true;
+        const overlapX = halfW - Math.abs(dx);
+        const overlapZ = halfD - Math.abs(dz);
+        if (overlapX < overlapZ) outX += dx >= 0 ? overlapX : -overlapX;
+        else outZ += dz >= 0 ? overlapZ : -overlapZ;
+      }
+    }
+  }
+
+  // Mini-favelas: casinhas sólidas + barricada da entrada (gap 1,6 m)
+  for (const f of MINI_FAVELAS) {
+    if (Math.abs(outX - f.x) > MINI_FAVELA_W / 2 + 6 ||
+        Math.abs(outZ - f.z) > MINI_FAVELA_D / 2 + 8) continue;
+    const boxes = [
+      ...MINI_FAVELA_HOUSES.filter((h) => h.favelaId === f.id)
+        .map((h) => ({ x: h.x, z: h.z, w: h.w, d: h.d, topY: h.baseY + h.h })),
+      { x: f.x - 4.4, z: f.z + 23, w: 3.2, d: 1.3, topY: f.baseY + 1.3 },
+      { x: f.x + 2.6, z: f.z + 23, w: 6.8, d: 1.3, topY: f.baseY + 1.3 },
+    ];
+    for (const b of boxes) {
       if (y >= b.topY - 0.55) continue;
       const halfW = b.w / 2 + radius;
       const halfD = b.d / 2 + radius;

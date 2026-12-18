@@ -7,7 +7,7 @@ import {
   WorldLocation,
 } from './types';
 
-export const VERSION_MARK = 'terra-brasil preso-morto · 17/12';
+export const VERSION_MARK = 'terra-brasil tudo-com-fisica · 17/12';
 
 export const WORLD_HALF_EXTENT = 3000; // mundo 6.000 x 6.000 m
 export const ROAD_COORDS = [-60, 0, 60] as const;
@@ -215,13 +215,15 @@ export interface FavelaHouse {
   waterTank: boolean; clothesline: boolean;
 }
 
-// Colorida de favela brasileira, viva NATURAL (nada de neon do video)
+// Estilo da foto do Gilberto (17/12): tijolo aparente, bloco de
+// concreto cinza sem reboco, bege apagado e um azul/verde/vermelho
+// pontual. Nada de casinha colorida de brinquedo.
 const FAVELA_COLORS = [
-  '#c96f3b', '#5d8aa8', '#c46a7d', '#6d9a5f', '#c9a94e', '#b8524a',
-  '#7d6ba8', '#4f9484', '#c05f6e', '#5b7fb8', '#a86ba0', '#c98a3d',
-  '#5d9aa8', '#c97e6b', '#7d9ab8', '#8aa85d',
+  '#9a5a40', '#8d8578', '#a06a4a', '#7e7a72', '#b09a7d', '#8a4f3a',
+  '#6f7d74', '#97826a', '#7a5c48', '#5f707c', '#a38b6d', '#8d6a52',
+  '#767268', '#9c6b4f', '#6b7a6a', '#857468',
 ];
-const FAVELA_ACCENTS = ['#7c2d12', '#164e63', '#831843', '#14532d', '#713f12', '#581c87'];
+const FAVELA_ACCENTS = ['#5c4033', '#4a4a44', '#6b4a35', '#3f4a44', '#5a4632', '#44403c'];
 
 /** Casinhas empilhadas em 4 terraços + fileira do topo (determinístico). */
 export const FAVELA_HOUSES: FavelaHouse[] = (() => {
@@ -261,6 +263,93 @@ export const FAVELA_HOUSES: FavelaHouse[] = (() => {
         });
         idx += 1;
         x += w;
+      }
+    }
+  }
+  return houses;
+})();
+
+/**
+ * AS 20 FAVELAS (v2.7, pedido do Gilberto): Morro da Esperança +
+ * 19 comunidades separadas pelo mapa, todas no estilo da foto
+ * (tijolo aparente/bloco cinza, laje, telha ondulada, caixa azul),
+ * placa com nome na entrada e barricada que barra carro/viatura
+ * (passagem estreita só pedestre/moto devagar). baseY = altura da
+ * plataforma assentada no terreno (auditada fora de rua/água/prédio).
+ */
+export interface MiniFavela {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  baseY: number;
+  gang: boolean;
+  seed: number;
+}
+export const MINI_FAVELAS: MiniFavela[] = [
+  { id: 'fav_alemaozinho', name: 'Morro do Alemãozinho', x: -260, z: 180, baseY: 0, gang: true, seed: 11 },
+  { id: 'fav_vila_sapo', name: 'Vila do Sapo', x: 320, z: 240, baseY: 5.6, gang: false, seed: 12 },
+  { id: 'fav_caixa_agua', name: 'Morro da Caixa d\'Água', x: -340, z: -260, baseY: 0, gang: false, seed: 13 },
+  { id: 'fav_beco_ze', name: 'Beco do Zé', x: 420, z: -180, baseY: 4.7, gang: false, seed: 14 },
+  { id: 'fav_mirante', name: 'Morro do Mirante', x: -180, z: -330, baseY: 0, gang: false, seed: 15 },
+  { id: 'fav_nova_aurora', name: 'Vila Nova Aurora', x: 560, z: 320, baseY: 4.8, gang: false, seed: 16 },
+  { id: 'fav_farol', name: 'Morro do Farol', x: 1760, z: 1420, baseY: 0, gang: false, seed: 17 },
+  { id: 'fav_rio', name: 'Comunidade do Rio', x: 240, z: 760, baseY: 0, gang: false, seed: 18 },
+  { id: 'fav_pedreira', name: 'Morro da Pedreira', x: -620, z: -420, baseY: 0, gang: true, seed: 19 },
+  { id: 'fav_vila_porto', name: 'Vila do Porto', x: 1620, z: 1960, baseY: 0, gang: false, seed: 20 },
+  { id: 'fav_sol_nascente', name: 'Morro do Sol Nascente', x: 760, z: -320, baseY: 1.5, gang: false, seed: 21 },
+  { id: 'fav_beco_laje', name: 'Beco da Laje', x: -760, z: 360, baseY: 0, gang: false, seed: 22 },
+  { id: 'fav_cruzeiro', name: 'Morro do Cruzeiro', x: 180, z: -1080, baseY: 0, gang: false, seed: 23 },
+  { id: 'fav_esperanca_norte', name: 'Vila Esperança do Norte', x: 1020, z: 180, baseY: 0.4, gang: false, seed: 24 },
+  { id: 'fav_antena', name: 'Morro da Antena', x: -420, z: 980, baseY: 3.7, gang: true, seed: 25 },
+  { id: 'fav_ponte', name: 'Comunidade da Ponte', x: 120, z: 470, baseY: 2.4, gang: false, seed: 26 },
+  { id: 'fav_jardim', name: 'Morro do Jardim', x: -1080, z: -180, baseY: 1.9, gang: false, seed: 27 },
+  { id: 'fav_pescador', name: 'Vila do Pescador', x: 1180, z: 1580, baseY: 0, gang: false, seed: 28 },
+  { id: 'fav_alto_serra', name: 'Morro Alto da Serra', x: -1560, z: 1420, baseY: 0, gang: true, seed: 29 },
+];
+export const MINI_FAVELA_W = 64;
+export const MINI_FAVELA_D = 44;
+
+export interface MiniFavelaHouse extends FavelaHouse {
+  favelaId: string;
+  style: 'tijolo' | 'bloco' | 'reboco';
+  ondulada: boolean;
+}
+export const MINI_FAVELA_HOUSES: MiniFavelaHouse[] = (() => {
+  const houses: MiniFavelaHouse[] = [];
+  for (const f of MINI_FAVELAS) {
+    let seed = 17123000 + f.seed * 7919;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    // 3 fileiras em terraços (0 / +2,8 / +5,6), beco central livre
+    const rows: [number, number][] = [[9, 0], [-1, 2.8], [-11, 5.6], [-19, 5.6]];
+    let idx = 0;
+    for (const [zo, ty] of rows) {
+      for (const [xStart, xEnd] of [[-31, -3.2], [3.2, 31]] as const) {
+        let lx = xStart;
+        while (lx < xEnd - 5.5) {
+          const w = Math.min(xEnd - lx, 6.5 + rand() * 3);
+          const floors = rand() < 0.42 ? 2 : 1;
+          houses.push({
+            favelaId: f.id,
+            x: f.x + lx + w / 2,
+            z: f.z + zo,
+            w: w - 0.35, // encostadas, sem vão pra atravessar
+            d: zo === -19 ? 5.4 : 8.6,
+            baseY: f.baseY + ty,
+            h: floors === 2 ? 5.6 + rand() * 0.9 : 3.1 + rand() * 0.7,
+            color: FAVELA_COLORS[idx % FAVELA_COLORS.length],
+            accent: FAVELA_ACCENTS[idx % FAVELA_ACCENTS.length],
+            waterTank: rand() < 0.6,
+            clothesline: rand() < 0.45,
+            style: idx % 9 < 4 ? 'tijolo' : idx % 9 < 7 ? 'bloco' : 'reboco',
+            ondulada: idx % 3 === 0,
+          });
+          idx += 1;
+          lx += w;
+        }
       }
     }
   }

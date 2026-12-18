@@ -12,8 +12,8 @@ import {
   computeCharacterPose,
 } from './worldLogic';
 
-test('marca v2.6 preso-morto', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil preso-morto · 17/12');
+test('marca v2.7 tudo-com-fisica', () => {
+  assert.equal(VERSION_MARK, 'terra-brasil tudo-com-fisica · 17/12');
 });
 
 test('colete absorve antes da vida e dano pode matar', () => {

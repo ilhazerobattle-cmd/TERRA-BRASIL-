@@ -235,6 +235,37 @@ export function collidersNear(x: number, z: number, range = 26): CircleCollider[
       }
     }
   }
+  // Interior entrávvel: balcão, camas/macas e prateleiras SÓLIDOS
+  // (antes atravessava móvel dentro do hospital/loja)
+  for (const loc of WORLD_LOCATIONS) {
+    if (Math.abs(loc.x - x) > range + 18 || Math.abs(loc.z - z) > range + 18) continue;
+    if (!loc.shopType && loc.category !== 'moradia') continue;
+    const d = doorwayFor(loc);
+    const hf = d.halfFacade;
+    const hd = d.frontDist;
+    const latX = d.outZ;
+    const latZ = -d.outX;
+    const put = (u: number, v: number, r: number, topY = 1.35) => {
+      const wx = loc.x + d.outX * v + latX * u;
+      const wz = loc.z + d.outZ * v + latZ * u;
+      if (Math.abs(wx - x) <= range && Math.abs(wz - z) <= range) {
+        out.push({ x: wx, z: wz, r, kind: 'prop', topY: 0.14 + topY });
+      }
+    };
+    if (loc.category !== 'moradia') {
+      const counterHalf = Math.min(3, hf - 1.2);
+      for (let u = -counterHalf; u <= counterHalf; u += 0.9) put(u, -hd + 2.6, 0.62, 1.25);
+    }
+    if (loc.id === 'hospital' || loc.category === 'moradia') {
+      const sideX = hf - 1.15;
+      const beds: [number, number][] = loc.id === 'hospital'
+        ? [[-sideX, 0.4], [sideX, 0.4], [-sideX, -hd + 4.6]]
+        : [[-sideX, -hd + 2.2]];
+      for (const [bu, bv] of beds) {
+        for (const off of [-0.85, 0, 0.85]) put(bu, bv + off, 0.58, 0.95);
+      }
+    }
+  }
   // Guarda-corpo das pontes: caixa fina vira fileira de círculos
   for (const bx of RIVER.bridgesX) {
     if (Math.abs(bx - x) > range + 10 || z < RIVER.z0 - 60 || z > RIVER.z1 + 60) continue;

@@ -23,7 +23,7 @@ test('favela Morro da Esperança: região, GPS e vendinha acháveis', () => {
 });
 
 test('escadaria sobe da base até a laje mirante sem buraco', () => {
-  assert.equal(groundHeightAt(190, -46), 0);
+  assert.equal(groundHeightAt(190, -46), 0.14); // rua da base
   let prev = -1;
   for (let z = -46; z >= -112; z -= 2) {
     const y = groundHeightAt(190, z);
@@ -37,8 +37,8 @@ test('escadaria sobe da base até a laje mirante sem buraco', () => {
 
 test('becos em cada nível têm piso plano ligando na escadaria', () => {
   for (const beco of FAVELA.becos) {
-    assert.equal(groundHeightAt(160, beco.z), beco.y);
-    assert.equal(groundHeightAt(220, beco.z), beco.y);
+    assert.equal(groundHeightAt(160, beco.z), beco.y + 0.065); // topo do piso do beco
+    assert.equal(groundHeightAt(220, beco.z), beco.y + 0.065);
     assert.ok(Math.abs(groundHeightAt(190, beco.z) - beco.y) < 0.35);
   }
   assert.equal(favelaGroundHeightAt(0, 0), null);

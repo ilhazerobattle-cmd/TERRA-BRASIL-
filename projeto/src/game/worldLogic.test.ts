@@ -41,9 +41,9 @@ test('searchLocations finds Brazilian shops, bank, hospital, and style venues', 
 });
 
 test('groundHeightAt and road checks match city geography', () => {
-  assert.equal(groundHeightAt(0, 0), 0);
-  assert.ok(groundHeightAt(0, -140) > 5);
-  assert.ok(groundHeightAt(0, 125) < 0);
+  assert.equal(groundHeightAt(0, 0), 0.1); // topo do asfalto desenhado (v2.7)
+  assert.ok(groundHeightAt(60, -150) > 2); // morro fora da rodovia
+  assert.ok(groundHeightAt(30, 125) < 0);
   assert.equal(isOnRoad(0, 10), true);
   assert.equal(isOnRoad(25, 25), false);
 });

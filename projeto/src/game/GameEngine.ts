@@ -35,6 +35,7 @@ import {
   createConcreteTexture,
   createCrosswalkTexture,
   createFacadeTexture,
+  createFavelaWallTexture,
   createGraffitiTexture,
   createManholeTexture,
   createRoadArrowTexture,
@@ -88,6 +89,8 @@ import {
   DEFAULT_PROFILE,
   FAVELA,
   FAVELA_HOUSES,
+  MINI_FAVELAS,
+  MINI_FAVELA_HOUSES,
   MORRO_BOTTOM,
   MORRO_SOLID,
   favelaStairY,
@@ -127,6 +130,9 @@ import {
   clampToWorldBounds,
   highwayDistance,
   isOnHighway,
+  isSidewalkAt,
+  vehicleGroundHeightAt,
+  favelaAt,
   regionAt,
   computeCharacterPose,
   computeNpcRoutine,
@@ -137,6 +143,8 @@ import {
   findNearestLocation,
   generateDynamicMission,
   groundHeightAt,
+  terrainVertexHeightAt,
+  TERRAIN_SEG,
   planChunkStreaming,
   performRobbery,
   canStepTo,
@@ -211,6 +219,8 @@ interface VehicleRenderNode {
   damageSmoke?: THREE.Points;
   damageLevel?: number;
   flatTire?: boolean;
+  doorPivot?: THREE.Group;
+  doorOpenTimer?: number;
   spinVel?: number;
   exploded?: boolean;
   /** Velocidade horizontal do helicóptero (frente + lateral). */
@@ -232,7 +242,9 @@ interface NpcRenderNode {
   pushX?: number;
   pushZ?: number;
   /** Gangue armada: grupo, posto, patrulha e combate. */
-  gangGroup?: 'morro' | 'feira';
+  gangGroup?: string;
+  favelaHome?: string;
+  talkCd?: number;
   gangPostX?: number;
   gangPostZ?: number;
   gangPatrol?: [number, number][];
@@ -481,6 +493,8 @@ export class GameEngine {
   private bullets: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number; dmg: number }[] = [];
   // Gangues armadas: aggro por grupo, traçantes e drops de dinheiro/munição
   private gangAggro: Record<string, number> = {};
+  private samuDispatch: { phase: 'vindo' | 'atendendo' | 'voltando'; timer: number } | null = null;
+  private gangPoliceCd = 0;
   private gangAimTimer = 0;
   private tracers: { mesh: THREE.Mesh; life: number }[] = [];
   private drops: { group: THREE.Group; x: number; y: number; z: number; cash: number; ammo: number; phase: number; weapon?: string }[] = [];
@@ -760,6 +774,58 @@ export class GameEngine {
           weaponVisible: n.rig.weaponMesh.visible,
         })),
         gangAggro: () => ({ ...this.gangAggro }),
+        clearWanted: () => { this.profile.wantedStars = 0; this.emitHud(); },
+        moveNpc: (namePart: string, x: number, z: number) => {
+          const n = this.npcs.find((m) => m.state.name.includes(namePart));
+          if (!n) return false;
+          n.state.inVehicleId = null;
+          n.state.x = x; n.state.z = z;
+          n.rig.group.visible = true;
+          n.rig.group.position.set(x, groundHeightAt(x, z), z);
+          return true;
+        },
+        auditV27: () => ({
+          mark: VERSION_MARK,
+          player: {
+            x: Math.round(this.playerX * 10) / 10,
+            z: Math.round(this.playerZ * 10) / 10,
+            y: Math.round(this.playerY * 100) / 100,
+            ground: Math.round(groundHeightAt(this.playerX, this.playerZ) * 100) / 100,
+            favela: favelaAt(this.playerX, this.playerZ),
+            wanted: this.profile.wantedStars,
+            subtitle: this.voiceSubtitle,
+          },
+          vehicles: this.vehicles.map((v) => ({
+            id: v.state.id, kind: v.state.kind,
+            x: Math.round(v.state.x * 10) / 10, z: Math.round(v.state.z * 10) / 10,
+            y: Math.round(v.state.y * 100) / 100,
+            ground: Math.round(groundHeightAt(v.state.x, v.state.z) * 100) / 100,
+            vehicleGround: vehicleGroundHeightAt(v.state.x, v.state.z),
+            doorOpen: Math.round((v.doorPivot?.rotation.y ?? 0) * 100) / 100,
+            siren: v.state.sirenActive,
+          })),
+          traffic: this.trafficCars.map((c) => ({
+            kind: c.kind, active: c.active,
+            x: Math.round(c.group.position.x), z: Math.round(c.group.position.z),
+            y: Math.round(c.group.position.y * 100) / 100,
+          })),
+          crew: this.npcs
+            .filter((n) => n.state.role === 'policial' || n.state.role === 'paramedico')
+            .map((n) => ({
+              name: n.state.name, role: n.state.role,
+              inVehicleId: n.state.inVehicleId ?? null,
+              x: Math.round(n.state.x * 10) / 10, z: Math.round(n.state.z * 10) / 10,
+              hp: Math.round(n.state.hp), action: n.state.actionState,
+              visible: n.rig.group.visible,
+            })),
+          favelas: [
+            { name: 'Morro da Esperança', x: 190, z: -92 },
+            ...MINI_FAVELAS.map((f) => ({ name: f.name, x: f.x, z: f.z, gang: f.gang })),
+          ],
+          residentsWalking: this.npcs.filter((n) => n.mode === 'favela_andando').length,
+          samu: this.samuDispatch,
+          drawCalls: this.renderer.info.render.calls,
+        }),
         hurtGang: (name: string, dmg: number) => {
           const node = this.npcs.find((n) => n.gangGroup && n.state.name === name);
           if (!node) return false;
@@ -1490,6 +1556,24 @@ export class GameEngine {
       const st2 = new THREE.Mesh(scaleBoxUv(new THREE.BoxGeometry(11, 0.06, size * 0.9), 1, size * 0.9 / 14), streetMat);
       st2.position.set(r.x, 0.07, r.z);
       g.add(st2);
+      // Calçada elevada (topo 0,16) ao longo das ruas cruzadas
+      const walkMatR = new THREE.MeshStandardMaterial({
+        map: createSidewalkTexture(maxAniso), roughness: 0.9,
+      });
+      for (const side of [-6.75, 6.75]) {
+        for (const seg of [-1, 1]) {
+          const lenX = size / 2 - 8;
+          const m1 = new THREE.Mesh(
+            scaleBoxUv(new THREE.BoxGeometry(lenX, 0.24, 2.5), lenX / 2.5, 1), walkMatR);
+          m1.position.set(r.x + seg * (8 + lenX / 2), 0.04, r.z + side);
+          g.add(m1);
+          const lenZ = (size * 0.9) / 2 - 8;
+          const m2 = new THREE.Mesh(
+            scaleBoxUv(new THREE.BoxGeometry(2.5, 0.24, lenZ), 1, lenZ / 2.5), walkMatR);
+          m2.position.set(r.x + side, 0.04, r.z + seg * (8 + lenZ / 2));
+          g.add(m2);
+        }
+      }
       mergeStaticGroup(g);
       this.scene.add(g);
       this.farGroups.push({ group: g, x: r.x, z: r.z, range: 620 });
@@ -1728,7 +1812,7 @@ export class GameEngine {
     const z0 = cz * CH - 3000;
     const group = new THREE.Group();
     // Terreno com cor por bioma
-    const seg = 14;
+    const seg = TERRAIN_SEG; // malha = física (bilinear dos vértices)
     const geo = new THREE.PlaneGeometry(CH, CH, seg, seg);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
@@ -1745,11 +1829,9 @@ export class GameEngine {
     for (let i = 0; i < pos.count; i++) {
       const wx = x0 + CH / 2 + pos.getX(i);
       const wz = z0 + CH / 2 + pos.getZ(i);
-      const inFavela = wx > 98 && wx < 282 && wz > -142 && wz < 0;
-      // Sob a favela o terreno fica só um fio abaixo da base (antes
-      // -0,5: encostava no oceano a -0,55 e a onda de ±0,15 vazava
-      // água piscando em volta do Morro). Morro sólido cobre o resto.
-      pos.setY(i, inFavela ? -0.12 : groundHeightAt(wx, wz) - 0.07);
+      // Vértice = mesma função da física (terrainVertexHeightAt):
+      // o chão desenhado e o chão pisado são o mesmo, sem atravessar.
+      pos.setY(i, terrainVertexHeightAt(wx, wz));
       const c = wx > 1925 && wz > 1100 ? palette.praia : palette[biomeAt(wx, wz)];
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
@@ -1793,7 +1875,7 @@ export class GameEngine {
         const marksH = new THREE.Group();
         for (let mx = a + 3; mx < b - 2; mx += 6) {
           const dash = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.02, 0.16), GameEngine.roadMarkMat);
-          dash.position.set(mx, 0.065, h.z1);
+          dash.position.set(mx, 0.085, h.z1);
           marksH.add(dash);
         }
         mergeStaticGroup(marksH);
@@ -1811,7 +1893,7 @@ export class GameEngine {
         const marksV = new THREE.Group();
         for (let mz = a + 3; mz < b - 2; mz += 6) {
           const dash = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 2.4), GameEngine.roadMarkMat);
-          dash.position.set(h.x1, 0.065, mz);
+          dash.position.set(h.x1, 0.085, mz);
           marksV.add(dash);
         }
         mergeStaticGroup(marksV);
@@ -1977,7 +2059,7 @@ export class GameEngine {
       const yellow = new THREE.MeshStandardMaterial({ color: '#b98f3a', roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3 });
       const dash = (x: number, z: number, w: number, d: number) => {
         const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.02, d), yellow);
-        m.position.set(x, 0.105, z);
+        m.position.set(x, 0.125, z);
         marks.add(m);
       };
       for (const rx of ROAD_COORDS) {
@@ -1990,6 +2072,45 @@ export class GameEngine {
       }
       mergeStaticGroup(marks);
       this.scene.add(marks);
+    }
+
+    // CALÇADA BRASILEIRA ELEVADA (v2.7, pedido do Gilberto): faixa
+    // de 2,5 m dos dois lados de cada rua, topo 0,16 (meio-fio de
+    // 6 cm sobre o asfalto 0,10), piso quadriculado de concreto,
+    // esquina livre pra rampa/faixa. Física = mesmo topo (0,16).
+    {
+      const walkMat = new THREE.MeshStandardMaterial({
+        map: createSidewalkTexture(maxAniso), roughness: 0.9,
+      });
+      const curbEdgeMat = new THREE.MeshStandardMaterial({
+        map: createConcreteTexture(maxAniso), color: '#b7ae9c', roughness: 0.92,
+      });
+      const gWalk = new THREE.Group();
+      const strip = (x: number, z: number, w: number, d: number) => {
+        const m = new THREE.Mesh(
+          scaleBoxUv(new THREE.BoxGeometry(w, 0.24, d), w / 2.5, d / 2.5), walkMat);
+        m.position.set(x, 0.04, z); // topo 0,16
+        m.receiveShadow = true;
+        gWalk.add(m);
+        // guia/meio-fio na borda da rua (face do degrau)
+        const vertical = d > w;
+        const edge = new THREE.Mesh(
+          new THREE.BoxGeometry(vertical ? 0.3 : w, 0.26, vertical ? d : 0.3), curbEdgeMat);
+        const ex = vertical ? x + (x > 0 && ROAD_COORDS.some((r) => Math.abs(x - 6.75 - r) < 0.1) ? -1.1 : 1.1) : x;
+        const ez = vertical ? z : z + (ROAD_COORDS.some((r) => Math.abs(z - 6.75 - r) < 0.1) ? -1.1 : 1.1);
+        edge.position.set(vertical ? ex : x, 0.03, vertical ? z : ez);
+        gWalk.add(edge);
+      };
+      const spansZ: [number, number][] = [[-93, -68], [-52, -8], [8, 52], [68, 103]];
+      const spansX: [number, number][] = [[-112, -68], [-52, -8], [8, 52], [68, 112]];
+      for (const r of ROAD_COORDS) {
+        for (const side of [-6.75, 6.75]) {
+          for (const [a, b] of spansZ) strip(r + side, (a + b) / 2, 2.5, b - a);
+          for (const [a, b] of spansX) strip((a + b) / 2, r + side, b - a, 2.5);
+        }
+      }
+      mergeStaticGroup(gWalk);
+      this.scene.add(gWalk);
     }
 
     // Meio-fio, faixa de pedestre, rampa com piso tátil, bueiro e sarjeta
@@ -2033,13 +2154,13 @@ export class GameEngine {
       for (const rx of ROAD_COORDS) {
         for (const side of [-5.85, 5.85]) {
           for (const [a, b] of spans) {
-            bx(rx + side, 0.11, (a + b) / 2, 0.55, 0.22, b - a, curbMat);
+            bx(rx + side, 0.04, (a + b) / 2, 0.55, 0.24, b - a, curbMat);
             bx(rx + side * 0.93, 0.105, (a + b) / 2, 0.5, 0.03, b - a, gutterMat);
           }
           // Meio-fio amarelo perto das esquinas
           for (const rz of ROAD_COORDS) {
-            bx(rx + side, 0.115, rz - 9.5, 0.57, 0.23, 5, curbYellow);
-            bx(rx + side, 0.115, rz + 9.5, 0.57, 0.23, 5, curbYellow);
+            bx(rx + side, 0.045, rz - 9.5, 0.57, 0.25, 5, curbYellow);
+            bx(rx + side, 0.045, rz + 9.5, 0.57, 0.25, 5, curbYellow);
           }
         }
       }
@@ -2047,7 +2168,7 @@ export class GameEngine {
       for (const rz of ROAD_COORDS) {
         for (const side of [-5.85, 5.85]) {
           for (const [a, b] of spansX) {
-            bx((a + b) / 2, 0.11, rz + side, b - a, 0.22, 0.55, curbMat);
+            bx((a + b) / 2, 0.04, rz + side, b - a, 0.24, 0.55, curbMat);
             bx((a + b) / 2, 0.105, rz + side * 0.93, b - a, 0.03, 0.5, gutterMat);
           }
         }
@@ -2056,8 +2177,8 @@ export class GameEngine {
       for (const rx of ROAD_COORDS) {
         for (const rz of ROAD_COORDS) {
           for (const sgn of [-1, 1]) {
-            flat(rx, 0.112, rz + sgn * 9.2, 9.6, 3.4, crossMat);
-            flat(rx + sgn * 9.2, 0.112, rz, 3.4, 9.6, crossMat, Math.PI / 2);
+            flat(rx, 0.135, rz + sgn * 9.2, 9.6, 3.4, crossMat);
+            flat(rx + sgn * 9.2, 0.135, rz, 3.4, 9.6, crossMat, Math.PI / 2);
             for (const side of [-1, 1]) {
               const ramp = bx(rx + side * 6.15, 0.07, rz + sgn * 9.2, 1.5, 0.16, 3.2, curbMat);
               ramp.rotation.z = side * 0.16;
@@ -2086,12 +2207,12 @@ export class GameEngine {
         const stopPos = cross - dir * 11.6;
         const arrowPos = cross - dir * 17.5;
         if (axis === 'z') {
-          flat(lane, 0.115, stopPos, 4.6, 0.42, stopMat);
-          const ar = flat(lane, 0.117, arrowPos, 1.7, 3.6, arrowMat);
+          flat(lane, 0.14, stopPos, 4.6, 0.42, stopMat);
+          const ar = flat(lane, 0.145, arrowPos, 1.7, 3.6, arrowMat);
           ar.rotation.z = dir > 0 ? Math.PI : 0;
         } else {
-          flat(stopPos, 0.115, lane, 0.42, 4.6, stopMat);
-          const ar = flat(arrowPos, 0.117, lane, 1.7, 3.6, arrowMat);
+          flat(stopPos, 0.14, lane, 0.42, 4.6, stopMat);
+          const ar = flat(arrowPos, 0.145, lane, 1.7, 3.6, arrowMat);
           ar.rotation.z = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
         }
       };
@@ -2143,8 +2264,9 @@ export class GameEngine {
     }
     this.buildRegionPadsAndSigns(maxAniso);
     const favelaGroup = this.buildFavela(maxAniso);
-    this.registerLod('morro_esperanca', 190, -70, favelaGroup,
+    this.registerLod('morro_esperanca', 190, -35, favelaGroup,
       makeFavelaLow(), makeFavelaBillboard());
+    this.buildMiniFavelas(maxAniso);
     this.updateWorldStreaming(true);
 
 
@@ -2196,6 +2318,166 @@ export class GameEngine {
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
+    }
+  }
+
+  /**
+   * AS 19 MINI-FAVELAS (total 20 com o Morro da Esperança): estilo
+   * da foto do Gilberto, placa com nome, barricada na entrada,
+   * plataforma sólida assentada, LOD agressivo (perto detalhado
+   * fundido, meio blocos, longe billboard) pro Moto G9.
+   */
+  private buildMiniFavelas(maxAniso: number): void {
+    const wallMats = new Map<string, THREE.MeshStandardMaterial>();
+    const wallMat = (style: 'tijolo' | 'bloco' | 'reboco', seed: number) => {
+      const key = `${style}|${seed % 4}`;
+      let m = wallMats.get(key);
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          map: createFavelaWallTexture(style, maxAniso, seed), roughness: 0.95,
+        });
+        wallMats.set(key, m);
+      }
+      return m;
+    };
+    const concrete = new THREE.MeshStandardMaterial({
+      map: createConcreteTexture(maxAniso), color: '#a89c88', roughness: 0.95,
+    });
+    const lajeMat = new THREE.MeshStandardMaterial({
+      map: createConcreteTexture(maxAniso), color: '#9d9484', roughness: 0.95,
+    });
+    const zincoMat = new THREE.MeshStandardMaterial({
+      map: createRoofTexture('zinco', maxAniso), color: '#b9bcbe', roughness: 0.8,
+    });
+    const tankMat = new THREE.MeshStandardMaterial({ color: '#1d6fd1', roughness: 0.55 });
+    const winMat = new THREE.MeshStandardMaterial({
+      color: '#1f2937', emissive: '#0b1220', emissiveIntensity: 0.25, roughness: 0.35,
+    });
+    const doorMat = new THREE.MeshStandardMaterial({ color: '#3a2e26', roughness: 0.9 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: '#232326', roughness: 0.92 });
+    const asphalt = smoothAsphaltMaterial(maxAniso);
+
+    for (const f of MINI_FAVELAS) {
+      const g = new THREE.Group();
+      const box = (x: number, y: number, z: number, w: number, h: number, d: number,
+        m: THREE.Material) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+        mesh.position.set(x, y, z);
+        mesh.receiveShadow = true;
+        g.add(mesh);
+        return mesh;
+      };
+      // Plataforma sólida: desce 7 m abaixo da base (nunca flutua)
+      const platH = 7;
+      const plat = new THREE.Mesh(
+        scaleBoxUv(new THREE.BoxGeometry(66, platH, 46), 7, 5), concrete);
+      plat.position.set(f.x, f.baseY - platH / 2 + 0.02, f.z);
+      g.add(plat);
+      // Terraços (topo = física: 0 / +2,8 / +5,6)
+      box(f.x, f.baseY + 1.4 - 0.01, f.z - 1, 64, 2.8, 10, concrete);
+      box(f.x, f.baseY + 2.8 - 0.01, f.z - 11, 64, 5.6, 10, concrete);
+      box(f.x, f.baseY + 2.8 - 0.01, f.z - 19, 64, 5.6, 6, concrete);
+      // Rua da entrada (asfalto liso único) + beco central
+      const street = new THREE.Mesh(
+        scaleBoxUv(new THREE.BoxGeometry(64, 0.1, 9), 6, 1), asphalt);
+      street.position.set(f.x, f.baseY - 0.03, f.z + 18);
+      g.add(street);
+      const beco = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.12, 32), concrete);
+      beco.position.set(f.x, f.baseY + 2.75, f.z - 2);
+      beco.rotation.x = Math.atan2(5.6, 31);
+      g.add(beco);
+      // Casinhas encostadas no estilo da foto
+      const houses = MINI_FAVELA_HOUSES.filter((h) => h.favelaId === f.id);
+      houses.forEach((h, i) => {
+        const mesh = new THREE.Mesh(
+          scaleBoxUv(new THREE.BoxGeometry(h.w, h.h, h.d),
+            Math.max(h.w, h.d) / 6, h.h / 6),
+          wallMat(h.style, i + f.seed));
+        mesh.position.set(h.x, h.baseY + h.h / 2, h.z);
+        mesh.receiveShadow = true;
+        g.add(mesh);
+        const roof = box(h.x, h.baseY + h.h + (h.ondulada ? 0.3 : 0.13), h.z,
+          h.w + 0.5, h.ondulada ? 0.1 : 0.26, h.d + 0.5,
+          h.ondulada ? zincoMat : lajeMat);
+        if (h.ondulada) roof.rotation.x = 0.14;
+        const frontZ = h.z + h.d / 2;
+        box(h.x - h.w * 0.22, h.baseY + 1.05, frontZ + 0.05, 0.9, 2.1, 0.08, doorMat);
+        box(h.x + h.w * 0.24, h.baseY + 1.7, frontZ + 0.05, 1.05, 0.95, 0.08, winMat);
+        if (i % 3 === 1) {
+          box(h.x + h.w * 0.24, h.baseY + 2.45, frontZ + 0.22, 0.78, 0.55, 0.34,
+            new THREE.MeshStandardMaterial({ color: '#c9cdd1', roughness: 0.6 }));
+        }
+        if (h.waterTank) {
+          const tank = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.85, 0.85, 1.1, 12), tankMat);
+          tank.position.set(h.x + h.w * 0.28, h.baseY + h.h + 0.8, h.z - h.d * 0.22);
+          g.add(tank);
+        }
+      });
+      // Placa com o nome na entrada + barricada (gap 2 m só a pé/moto)
+      const signMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(13.5, 2.2),
+        new THREE.MeshStandardMaterial({
+          map: createSignTexture(f.name.toUpperCase(), '#14532d', '#facc15', maxAniso),
+          side: THREE.DoubleSide, roughness: 0.6,
+        }));
+      signMesh.position.set(f.x, f.baseY + 4.6, f.z + 23);
+      g.add(signMesh);
+      box(f.x - 5.8, f.baseY + 2.2, f.z + 23, 0.5, 4.4, 0.5, concrete);
+      box(f.x + 5.8, f.baseY + 2.2, f.z + 23, 0.5, 4.4, 0.5, concrete);
+      const seg = (cx: number, w: number) => {
+        const n = Math.max(1, Math.round(w / 1.6));
+        for (let i = 0; i < n; i++) {
+          const bx2 = cx - w / 2 + (i + 0.5) * (w / n);
+          box(bx2, f.baseY + 0.55, f.z + 23, w / n - 0.08, 1.1, 1.15, concrete);
+          box(bx2, f.baseY + 1.22, f.z + 23, w / n - 0.3, 0.26, 0.9, concrete);
+        }
+      };
+      seg(f.x - 4.4, 3.2);
+      seg(f.x + 2.6, 6.8);
+      for (const mx of [f.x + 1.2, f.x + 4.6]) {
+        const manilha = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.62, 0.62, 1.1, 14), concrete);
+        manilha.position.set(mx, f.baseY + 0.62, f.z + 24.1);
+        manilha.rotation.x = Math.PI / 2;
+        g.add(manilha);
+      }
+      for (let t = 0; t < 3; t++) {
+        const tire = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.15, 8, 16), tireMat);
+        tire.position.set(f.x - 0.2, f.baseY + 0.2 + t * 0.3, f.z + 21.9);
+        tire.rotation.x = Math.PI / 2;
+        g.add(tire);
+      }
+      mergeStaticGroup(g);
+      // LOD meio: blocos simplificados das fileiras; longe: billboard
+      const mid = new THREE.Group();
+      const midMats = [wallMat('tijolo', f.seed), wallMat('bloco', f.seed + 1),
+        wallMat('reboco', f.seed + 2)];
+      const midBox = (x: number, y: number, z: number, w: number, h: number, d: number,
+        m: THREE.Material) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+        mesh.position.set(x, y, z);
+        mid.add(mesh);
+      };
+      midBox(f.x, f.baseY - 3.4, f.z, 66, 7, 46, concrete);
+      midBox(f.x - 17, f.baseY + 2.2, f.z + 9, 28, 4.4, 9, midMats[0]);
+      midBox(f.x + 17, f.baseY + 2.2, f.z + 9, 28, 4.4, 9, midMats[1]);
+      midBox(f.x - 17, f.baseY + 5, f.z - 1, 28, 4.4, 9, midMats[1]);
+      midBox(f.x + 17, f.baseY + 5, f.z - 1, 28, 4.4, 9, midMats[2]);
+      midBox(f.x - 17, f.baseY + 7.8, f.z - 12, 28, 4.4, 12, midMats[2]);
+      midBox(f.x + 17, f.baseY + 7.8, f.z - 12, 28, 4.4, 12, midMats[0]);
+      midBox(f.x, f.baseY + 0.65, f.z + 23, 12, 1.3, 1.2, concrete);
+      mergeStaticGroup(mid);
+      const far = new THREE.Group();
+      const bb = new THREE.Mesh(
+        new THREE.PlaneGeometry(64, 13),
+        new THREE.MeshBasicMaterial({
+          map: createSignTexture(f.name.toUpperCase(), '#8a5a44', '#ffffff', maxAniso),
+          transparent: false,
+        }));
+      bb.position.set(f.x, f.baseY + 6.5, f.z);
+      far.add(bb);
+      this.registerLod(f.id, f.x, f.z + 8, g, mid, far);
     }
   }
 
@@ -2286,8 +2568,8 @@ export class GameEngine {
     {
       // Tracejado central da entrada/base, decalque fundido no grupo
       const yellow = new THREE.MeshStandardMaterial({ color: '#b98f3a', roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -3 });
-      for (let z = -44; z <= 0; z += 6) box(190, 0.145, z, 0.16, 0.02, 2.4, yellow);
-      for (let x = 112; x <= 268; x += 6) box(x, 0.145, -42, 2.4, 0.02, 0.16, yellow);
+      for (let z = -44; z <= 0; z += 6) box(190, 0.165, z, 0.16, 0.02, 2.4, yellow);
+      for (let x = 112; x <= 268; x += 6) box(x, 0.165, -42, 2.4, 0.02, 0.16, yellow);
     }
 
     // Quadra do Morro (base, oeste): piso, linhas, traves, cerca com portões
@@ -2388,17 +2670,25 @@ export class GameEngine {
     cyl(188.2, 0.5, -44.6, 0.3, 1.0, mat('#facc15', 0.5), 8);
     cyl(191.8, 0.5, -44.6, 0.3, 1.0, mat('#facc15', 0.5), 8);
 
-    // Casinhas coloridas empilhadas: laje, porta, janela, caixa d'água, varal
-    const doorMat = mat('#3f2d20', 0.9);
+    // Casinhas no estilo da foto do Gilberto: tijolo aparente, bloco
+    // cinza sem reboco, laje plana, telha ondulada em algumas, caixa
+    // d'água AZUL, janelinha escura, ar-condicionado, varanda leve.
+    const doorMat = mat('#3a2e26', 0.9);
     const winMat = new THREE.MeshStandardMaterial({
-      color: '#fef9c3', emissive: '#fde68a', emissiveIntensity: 0.35, roughness: 0.4,
+      color: '#1f2937', emissive: '#0b1220', emissiveIntensity: 0.25, roughness: 0.35,
     });
-    const tankMats = [mat('#2563eb', 0.6), mat('#1f2937', 0.6), mat('#0ea5e9', 0.6)];
+    const tankMats = [mat('#1d6fd1', 0.55), mat('#1d6fd1', 0.55), mat('#2563eb', 0.55)];
+    const lajeMat = new THREE.MeshStandardMaterial({
+      map: createConcreteTexture(maxAniso), color: '#a49a8a', roughness: 0.95,
+    });
     const frameMatFav = mat('#e3dac6', 0.85);
     const barMatFav = mat('#3c3a36', 0.55);
     FAVELA_HOUSES.forEach((h, i) => {
+      const wallStyle = i % 9 < 4 ? 'tijolo' : i % 9 < 7 ? 'bloco' : 'reboco';
       const wallMatFav = new THREE.MeshStandardMaterial({
-        map: createFacadeTexture(h.color, maxAniso, i), color: '#d8ccc0', roughness: 0.92,
+        map: createFavelaWallTexture(wallStyle, maxAniso, i),
+        color: i % 11 === 5 ? '#7d8b96' : i % 13 === 7 ? '#7a8471' : '#ffffff',
+        roughness: 0.95,
       });
       const houseMesh = new THREE.Mesh(
         scaleBoxUv(new THREE.BoxGeometry(h.w, h.h, h.d), Math.max(h.w, h.d) / 6, h.h / 6),
@@ -2408,13 +2698,20 @@ export class GameEngine {
       houseMesh.castShadow = !this.isSoftwareGl;
       houseMesh.receiveShadow = true;
       g.add(houseMesh);
+      // Laje plana de concreto na maioria; telha ondulada cinza
+      // inclinada em algumas (igual à foto)
+      const ondulada = i % 3 === 0;
       const roofMesh = new THREE.Mesh(
-        scaleBoxUv(new THREE.BoxGeometry(h.w + 0.55, 0.26, h.d + 0.55), (h.w + 0.55) / 3.6, (h.d + 0.55) / 3.6),
-        new THREE.MeshStandardMaterial({
-          map: createRoofTexture(i % 3 === 0 ? 'telha' : 'zinco', maxAniso), roughness: 0.85,
-        })
+        scaleBoxUv(new THREE.BoxGeometry(h.w + 0.55, ondulada ? 0.1 : 0.26, h.d + 0.55),
+          (h.w + 0.55) / 3.6, (h.d + 0.55) / 3.6),
+        ondulada
+          ? new THREE.MeshStandardMaterial({
+              map: createRoofTexture('zinco', maxAniso), color: '#b9bcbe', roughness: 0.8,
+            })
+          : lajeMat
       );
-      roofMesh.position.set(h.x, h.baseY + h.h + 0.13, h.z);
+      roofMesh.position.set(h.x, h.baseY + h.h + (ondulada ? 0.32 : 0.13), h.z);
+      if (ondulada) roofMesh.rotation.x = 0.14;
       roofMesh.castShadow = !this.isSoftwareGl;
       g.add(roofMesh);
       const frontZ = h.z + h.d / 2;
@@ -2430,6 +2727,18 @@ export class GameEngine {
         box(h.x + h.w * 0.24 + bIdx * 0.34, h.baseY + 1.7, frontZ + 0.13, 0.055, 1.05, 0.055, barMatFav);
       }
       if (i % 4 === 1) box(h.x + h.w * 0.42, h.baseY + 1.55, frontZ + 0.12, 0.34, 0.5, 0.16, mat('#d8d2c4', 0.6));
+      if (i % 3 === 1) { // ar-condicionado na parede
+        box(h.x + h.w * 0.24, h.baseY + 2.45, frontZ + 0.22, 0.78, 0.55, 0.34, mat('#c9cdd1', 0.6));
+        box(h.x + h.w * 0.24, h.baseY + 2.45, frontZ + 0.4, 0.62, 0.4, 0.03, mat('#6b7280', 0.7));
+      }
+      if (i % 4 === 2) { // varanda com cobertura leve de zinco
+        const cover = box(h.x, h.baseY + 2.62, frontZ + 0.85, h.w * 0.82, 0.07, 1.8,
+          new THREE.MeshStandardMaterial({ map: createRoofTexture('zinco', maxAniso), color: '#aeb2b5', roughness: 0.85 }));
+        cover.rotation.x = 0.18;
+        for (const px of [-h.w * 0.36, h.w * 0.36]) {
+          cyl(h.x + px, h.baseY + 1.25, frontZ + 1.55, 0.05, 2.5, mat('#6b5a48', 0.8), 6);
+        }
+      }
       if (h.h > 4.5) {
         box(h.x - h.w * 0.2, h.baseY + 4.1, frontZ + 0.03, 1.33, 1.18, 0.07, frameMatFav);
         box(h.x - h.w * 0.2, h.baseY + 4.1, frontZ + 0.06, 1.15, 1.0, 0.08, winMat);
@@ -2451,6 +2760,38 @@ export class GameEngine {
         box(h.x - h.w * 0.32, h.baseY + h.h + 2.35, h.z, 1.1, 0.05, 0.05, mat('#475569', 0.5));
       }
     });
+
+    // BARRICADA da entrada (v2.7): blocos de concreto, manilhas e
+    // pneus empilhados barrando a rua em z=-17, passagem estreita
+    // de 1,6 m (x 187,2..188,8) só pra pedestre/moto devagar.
+    {
+      const blockMat = new THREE.MeshStandardMaterial({
+        map: createConcreteTexture(maxAniso), color: '#b5ab98', roughness: 0.95,
+      });
+      const tireMat = mat('#232326', 0.92);
+      const barricadeSeg = (cx: number, w: number) => {
+        const n = Math.max(1, Math.round(w / 1.6));
+        for (let i = 0; i < n; i++) {
+          const bx2 = cx - w / 2 + (i + 0.5) * (w / n);
+          box(bx2, 0.55, -9.5, w / n - 0.08, 1.1, 1.15, blockMat, true);
+          box(bx2, 1.22, -9.5, w / n - 0.3, 0.26, 0.9, blockMat);
+        }
+      };
+      barricadeSeg(186.0, 2.4);
+      barricadeSeg(192.0, 6.4);
+      // manilhas de concreto deitadas + pilha de pneus
+      for (const mx of [190.2, 193.6]) {
+        const manilha = cyl(mx, 0.62, -8.4, 0.62, 1.1, blockMat, 14);
+        manilha.rotation.x = Math.PI / 2;
+      }
+      for (let t = 0; t < 3; t++) {
+        const tire = new THREE.Mesh(
+          new THREE.TorusGeometry(0.34, 0.15, 8, 16), tireMat);
+        tire.position.set(189.6, 0.2 + t * 0.3, -10.6);
+        tire.rotation.x = Math.PI / 2;
+        g.add(tire);
+      }
+    }
 
     // Arco de entrada com placa + bandeirinhas de festa
     box(185.2, 3.1, -12, 1.15, 6.2, 1.15, mat('#c98a3d'), true);
@@ -2570,7 +2911,7 @@ export class GameEngine {
       stripe.rotation.z = 0.62;
     }
     box(190, 0.15, -13, 5.6, 0.03, 7, mat('#c9a94e', 0.85)); // faixa da passagem
-    sign('PASSAGEM LIVRE', 190, 2.2, -8.6, 5.5, '#14532d', '#ffffff');
+    sign('BARRICADA — SÓ A PÉ/MOTO', 190, 2.2, -8.6, 6.5, '#7c2d12', '#fde68a');
     for (const cx of [186.5, 193.5]) {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 10), mat('#ea580c', 0.7));
       cone.position.set(cx, 0.55, -9.5); g.add(cone);
@@ -2760,7 +3101,7 @@ export class GameEngine {
         }
       }
     }
-    const cinemaSign = new THREE.Mesh(new THREE.PlaneGeometry(11, 2.2),
+    const cinemaSign = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 2.2),
       new THREE.MeshStandardMaterial({ map: createSignTexture('CINEMA LUZ', '#4c1d95', '#facc15', maxAniso), side: THREE.DoubleSide }));
     cinemaSign.position.set(28, 10.5, -15.6); g.add(cinemaSign);
     const shopSign = new THREE.Mesh(new THREE.PlaneGeometry(16, 2.6),
@@ -4189,6 +4530,7 @@ export class GameEngine {
           sirenActive: false, rotorAngle: 0, wheelAngle: 0, health: 100, fuel: 100,
         },
         ...built,
+        doorOpenTimer: 0,
       });
       this.profile.garageVehicle = null;
       this.saveProfile();
@@ -4500,6 +4842,21 @@ export class GameEngine {
 
     for (const s of specs) {
       const built = createVehicleMesh(s.kind, s.color);
+      // Porta do motorista que ABRE (viatura/ambulância): policial e
+      // socorrista descem visivelmente, não teleportam.
+      let doorPivot: THREE.Group | undefined;
+      if (s.kind === 'policia' || s.kind === 'ambulancia') {
+        doorPivot = new THREE.Group();
+        doorPivot.position.set(-0.92, 0.95, 0.75);
+        const panel = new THREE.Mesh(
+          new THREE.BoxGeometry(0.07, 0.95, 1.05),
+          new THREE.MeshStandardMaterial({
+            color: s.kind === 'policia' ? '#1e293b' : '#f8fafc', roughness: 0.5,
+          }));
+        panel.position.set(0, 0, -0.52);
+        doorPivot.add(panel);
+        built.group.add(doorPivot);
+      }
       built.group.position.set(s.x, groundHeightAt(s.x, s.z), s.z);
       built.group.rotation.y = s.yaw;
       this.scene.add(built.group);
@@ -4526,6 +4883,8 @@ export class GameEngine {
           fuel: 100,
         },
         ...built,
+        doorPivot,
+        doorOpenTimer: 0,
       });
     }
     this.loadAirModels();
@@ -4686,7 +5045,8 @@ export class GameEngine {
       z: number;
       shirt: string;
       inVehicleId?: string;
-      gangGroup?: 'morro' | 'feira';
+      gangGroup?: string;
+      favelaHome?: string;
       weaponKind?: string;
       patrol?: [number, number][];
       mode?: string;
@@ -4696,13 +5056,13 @@ export class GameEngine {
     }[] = [
       { name: 'Zé do Mercadinho', role: 'comerciante', x: -12, z: 15, shirt: '#ea580c' },
       { name: 'Seu Jorge (Vale Gás)', role: 'comerciante', x: 12, z: 15, shirt: '#0284c7' },
-      { name: 'Soldado Silva (PM)', role: 'policial', x: -66.5, z: -24, shirt: '#1e293b' },
-      { name: 'Socorrista Ana (SAMU)', role: 'paramedico', x: -67, z: 22, shirt: '#f8fafc' },
+      { name: 'Soldado Silva (PM)', role: 'policial', x: -68.7, z: -28.5, shirt: '#1e293b', inVehicleId: 'veh_pm_1', weaponKind: 'pistola' },
+      { name: 'Socorrista Ana (SAMU)', role: 'paramedico', x: -68.3, z: 19.5, shirt: '#f8fafc', inVehicleId: 'veh_samu_1' },
       { name: 'Marquinhos', role: 'cidadao', x: -7, z: 6, shirt: '#16a34a' },
       { name: 'Jéssica', role: 'cidadao', x: 7, z: -6, shirt: '#db2777' },
       { name: 'Thiago Skate', role: 'cidadao', x: 14, z: -12, shirt: '#eab308' },
       { name: 'Dona Maria', role: 'cidadao', x: -38, z: 10, shirt: '#7c3aed' },
-      { name: 'Cabo Pereira (PM)', role: 'policial', x: -66.5, z: -15.5, shirt: '#1e293b' },
+      { name: 'Cabo Pereira (PM)', role: 'policial', x: -68.7, z: -19.5, shirt: '#1e293b', inVehicleId: 'veh_pm_2', weaponKind: 'pistola' },
       { name: 'Sargento Rocha (PM)', role: 'policial', x: 9, z: -22, shirt: '#1e293b' },
       { name: 'Lucas Entrega', role: 'cidadao', x: 40, z: 9, shirt: '#0891b2' },
       { name: 'Bombeiro Carlos', role: 'bombeiro', x: 68, z: 19, shirt: '#b91c1c' },
@@ -4809,6 +5169,53 @@ export class GameEngine {
       { name: 'Alan', role: 'cidadao', x: -52, z: -66, shirt: gangBlue, gangGroup: 'feira', weaponKind: 'rifle' },
     );
 
+    // Moradores andando em TODAS as favelas + gangue/checkpoint nas
+    // marcadas (Alemãozinho, Pedreira, Antena, Alto da Serra)
+    {
+      const residentNames = ['Dona Rita', 'Seu Paulo', 'Jéssica do Beco', 'Márcio',
+        'Tia Lúcia', 'Renan', 'Dona Sônia', 'Fabrício', 'Camila do Morro', 'Seu Dito'];
+      MINI_FAVELAS.forEach((f, fi) => {
+        for (let k = 0; k < 3; k++) {
+          npcConfigs.push({
+            name: `${residentNames[(fi * 3 + k) % residentNames.length]} (${f.name})`,
+            role: 'cidadao',
+            x: f.x + (k - 1) * 14,
+            z: f.z + 18 - k * 9,
+            shirt: extraShirts[(fi + k) % extraShirts.length],
+            mode: 'favela_andando',
+            favelaHome: f.id,
+            patrol: [
+              [f.x - 18, f.z + 18], [f.x + 18, f.z + 18],
+              [f.x, f.z + 10], [f.x, f.z - 8], [f.x - 14, f.z - 8],
+              [f.x, f.z - 8], [f.x, f.z + 10],
+            ],
+          });
+        }
+        if (f.gang) {
+          npcConfigs.push(
+            { name: `Olheiro (${f.name})`, role: 'cidadao', x: f.x + 4, z: f.z + 20,
+              shirt: '#dc2626', gangGroup: f.id, favelaHome: f.id, weaponKind: 'pistola',
+              patrol: [[f.x + 4, f.z + 20], [f.x - 8, f.z + 18], [f.x, f.z + 12]] },
+            { name: `Segurança (${f.name})`, role: 'cidadao', x: f.x - 10, z: f.z + 9,
+              shirt: '#dc2626', gangGroup: f.id, favelaHome: f.id, weaponKind: 'smg',
+              patrol: [[f.x - 10, f.z + 9], [f.x + 12, f.z + 9]] },
+            { name: `Fogueteiro (${f.name})`, role: 'cidadao', x: f.x, z: f.z - 10,
+              shirt: '#dc2626', gangGroup: f.id, favelaHome: f.id, weaponKind: 'rifle',
+              patrol: [[f.x, f.z - 10], [f.x, f.z + 6]] },
+          );
+        }
+      });
+      // Moradores andando no Morro da Esperança (becos/escadaria)
+      npcConfigs.push(
+        { name: 'Moradora Andando (Morro)', role: 'cidadao', x: 190, z: -20, shirt: '#f472b6',
+          mode: 'favela_andando', favelaHome: 'morro_esperanca',
+          patrol: [[190, -20], [190, -62], [164, -62], [190, -62], [190, -78], [216, -78], [190, -78], [190, -20]] },
+        { name: 'Morador Andando (Morro)', role: 'cidadao', x: 160, z: -25, shirt: '#38bdf8',
+          mode: 'favela_andando', favelaHome: 'morro_esperanca',
+          patrol: [[160, -25], [190, -14], [220, -25], [190, -40]] },
+      );
+    }
+
     npcConfigs.forEach((cfg, i) => {
       const state: NPCEntityState = {
         id: `npc_${i}`,
@@ -4834,7 +5241,7 @@ export class GameEngine {
         shirtColor: cfg.shirt,
         pantsColor: cfg.gangGroup ? '#111827' : '#334155',
         skinTone: skinTones[i % skinTones.length],
-        hp: cfg.gangGroup ? (isLongWeapon(cfg.weaponKind) ? 115 : 90) : 60,
+        hp: cfg.gangGroup ? (isLongWeapon(cfg.weaponKind) ? 115 : 90) : cfg.role === 'policial' ? 140 : 60,
         fleeing: false,
         hostile: false,
         walkPhase: Math.random() * 6,
@@ -4864,6 +5271,8 @@ export class GameEngine {
         state, rig, wanderTimer: 1 + Math.random() * 3,
         scale, mode, homeX: state.x, homeZ: state.z, pushX: 0, pushZ: 0,
         gangGroup: cfg.gangGroup,
+        favelaHome: cfg.favelaHome,
+        talkCd: 0,
         gangPostX: cfg.x, gangPostZ: cfg.z,
         gangPatrol: cfg.patrol, gangPatrolIdx: 0,
         gangShootCd: 0.6 + Math.random(), gangBurst: 0,
@@ -5119,7 +5528,10 @@ export class GameEngine {
         turn: null, pendingTurn: null, decidedFor: '',
         stuck: 0, waitTurn: 0, laneShift: 0, overtake: 0,
         kind: spec.kind, variant: spec.variant, len: spec.len,
-        active: i < this.trafficCap(),
+        // Viatura e ambulância SEMPRE ativas no trânsito (v2.7:
+        // "não tem ambulância" — rotação escondia as duas)
+        active: i < this.trafficCap() - 2 ||
+          spec.kind === 'policia' || spec.kind === 'ambulancia',
         riderHelmet: Boolean(spec.helmet), garupa: Boolean(spec.garupa),
       };
       group.visible = car.active;
@@ -5185,7 +5597,8 @@ export class GameEngine {
       // longe já andando. Nunca some na frente do jogador.
       if (distPlayer > 190) {
         const inactive = this.trafficCars.filter((c) => !c.active);
-        const swap = inactive.length && Math.random() < 0.75
+        const swap = inactive.length && Math.random() < 0.75 &&
+          car.kind !== 'policia' && car.kind !== 'ambulancia'
           ? inactive[Math.floor(Math.random() * inactive.length)] : null;
         if (swap) {
           car.active = false;
@@ -6070,6 +6483,7 @@ export class GameEngine {
     const v = vehicle.state;
     n.inVehicleId = null;
     n.exitAnimTimer = 0.75;
+    vehicle.doorOpenTimer = 1.6;
     n.actionState = 'sair_veiculo';
     n.behavior = 'saindo_carro';
     n.x = v.x + Math.cos(v.yaw) * 1.1;
@@ -7773,6 +8187,7 @@ export class GameEngine {
     this.updateTraffic(dt);
     this.updateNpcs(dt, !this.interiorLocation);
     this.updateGang(dt, !this.interiorLocation);
+    this.updateGangPoliceCombat(dt);
     this.updateJobs(dt);
     this.updateFire(dt);
     this.updateBullets(dt);
@@ -8022,6 +8437,29 @@ export class GameEngine {
       const circ = resolveCircleColliders(resolved.x, resolved.z, 0.55, this.playerY, collidersNear(resolved.x, resolved.z));
       this.playerX = circ.x;
       this.playerZ = circ.z;
+      // Veículo é SÓLIDO a pé (não atravessa carro/moto/viatura)
+      if (!this.interiorLocation) {
+        const pushOut = (vx: number, vz: number, vy: number, r: number) => {
+          if (Math.abs(this.playerY - vy) > 1.7) return;
+          const dx = this.playerX - vx;
+          const dz = this.playerZ - vz;
+          const d = Math.hypot(dx, dz);
+          const minD = r + 0.5;
+          if (d > 0.01 && d < minD) {
+            this.playerX = vx + (dx / d) * minD;
+            this.playerZ = vz + (dz / d) * minD;
+          }
+        };
+        for (const v of this.vehicles) {
+          if (['helicoptero', 'aviao', 'lancha'].includes(v.state.kind)) continue;
+          pushOut(v.state.x, v.state.z, v.state.y, v.state.kind === 'moto' ? 0.75 : 1.55);
+        }
+        for (const car of this.trafficCars) {
+          if (!car.active) continue;
+          pushOut(car.group.position.x, car.group.position.z, car.group.position.y,
+            car.kind === 'moto' ? 0.75 : 1.55);
+        }
+      }
       // Empurrão entre pessoas (ninguém atravessa ninguém)
       for (const n of this.npcs) {
         if (n.jobTag || n.state.inVehicleId) continue;
@@ -8544,6 +8982,20 @@ export class GameEngine {
       let nx = v.x + Math.sin(v.yaw) * v.speed * dt;
       let nz = v.z + Math.cos(v.yaw) * v.speed * dt;
       if (!canStepTo(v.y, nx, nz, 0.85)) { nx = v.x; nz = v.z; v.speed *= 0.4; }
+      // Veículo NUNCA sobe laje/telhado/beco/escadaria de favela
+      if (vehicleGroundHeightAt(nx, nz) === null) {
+        if (vehicleGroundHeightAt(nx, v.z) !== null) nz = v.z;
+        else if (vehicleGroundHeightAt(v.x, nz) !== null) nx = v.x;
+        else { nx = v.x; nz = v.z; }
+        v.speed *= 0.35;
+      }
+      // Meio-fio: carro/moto NÃO sobe na calçada (desliza na guia)
+      if (isSidewalkAt(nx, nz) && !isSidewalkAt(v.x, v.z)) {
+        if (!isSidewalkAt(nx, v.z)) nz = v.z;
+        else if (!isSidewalkAt(v.x, nz)) nx = v.x;
+        else { nx = v.x; nz = v.z; }
+        v.speed *= 0.45;
+      }
       const resolved = resolveBuildingCollisions(nx, nz, 1.45, undefined, undefined, v.y);
       const circ = resolveCircleColliders(resolved.x, resolved.z, 1.35, v.y, collidersNear(resolved.x, resolved.z));
       const hitSpeed = Math.abs(v.speed);
@@ -8693,7 +9145,88 @@ export class GameEngine {
   }
 
   private updatePassiveVehicles(dt: number): void {
+    // Despacho SAMU: dirige até a rua do jogador, socorrista desce,
+    // atende e a ambulância volta pro hospital.
+    if (this.samuDispatch) {
+      const amb = this.vehicles.find((n) => n.state.id === 'veh_samu_1');
+      const ana = this.npcs.find((n) => n.state.name.includes('Socorrista Ana'));
+      if (amb && !amb.state.occupiedByPlayer) {
+        const v = amb.state;
+        v.sirenActive = true;
+        if (this.samuDispatch.phase === 'vindo') {
+          const stop = nearestRoadStop(this.playerX, this.playerZ, 11);
+          const dx = stop.x - v.x;
+          const dz = stop.z - v.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 2.2) {
+            v.speed = 0;
+            this.samuDispatch = { phase: 'atendendo', timer: 4.5 };
+            if (ana?.state.inVehicleId) this.ejectNpcFromVehicle(ana, amb);
+            this.healPlayer(60);
+            this.showToast('🚑 SAMU parou na rua, socorrista desceu e te atendeu: +60 de vida');
+            this.voiceSubtitle = { speaker: 'Socorrista Ana (SAMU)', text: 'Calma, já vou te atender. Respira fundo.' };
+            this.voiceTimer = 3.6;
+            this.emitHud();
+          } else {
+            const targetYaw = Math.atan2(dx, dz);
+            let diff = targetYaw - v.yaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            v.yaw += diff * Math.min(1, dt * 3);
+            const spd = Math.min(13, 4 + dist * 0.35);
+            const nx = v.x + Math.sin(v.yaw) * spd * dt;
+            const nz = v.z + Math.cos(v.yaw) * spd * dt;
+            if (vehicleGroundHeightAt(nx, nz) !== null && !isSidewalkAt(nx, nz)) {
+              const res = resolveBuildingCollisions(nx, nz, 1.45, undefined, undefined, v.y);
+              v.x = res.x;
+              v.z = res.z;
+            }
+            v.y = vehicleGroundHeightAt(v.x, v.z) ?? v.y;
+            amb.group.position.set(v.x, v.y, v.z);
+            amb.group.rotation.y = v.yaw;
+          }
+        } else if (this.samuDispatch.phase === 'atendendo') {
+          this.samuDispatch.timer -= dt;
+          if (this.samuDispatch.timer <= 0) {
+            if (ana && !ana.state.inVehicleId) ana.state.inVehicleId = 'veh_samu_1';
+            this.samuDispatch = { phase: 'voltando', timer: 0 };
+          }
+        } else {
+          const dx = -68.3 - v.x;
+          const dz = 19.5 - v.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 3) {
+            v.x = -68.3; v.z = 19.5; v.yaw = Math.PI / 2;
+            v.y = groundHeightAt(v.x, v.z);
+            v.sirenActive = false;
+            amb.group.position.set(v.x, v.y, v.z);
+            amb.group.rotation.y = v.yaw;
+            this.samuDispatch = null;
+          } else {
+            const targetYaw = Math.atan2(dx, dz);
+            let diff = targetYaw - v.yaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            v.yaw += diff * Math.min(1, dt * 3);
+            const nx = v.x + Math.sin(v.yaw) * 10 * dt;
+            const nz = v.z + Math.cos(v.yaw) * 10 * dt;
+            if (vehicleGroundHeightAt(nx, nz) !== null) { v.x = nx; v.z = nz; }
+            v.y = vehicleGroundHeightAt(v.x, v.z) ?? v.y;
+            amb.group.position.set(v.x, v.y, v.z);
+            amb.group.rotation.y = v.yaw;
+          }
+        }
+      } else {
+        this.samuDispatch = null;
+      }
+    }
     for (const node of this.vehicles) {
+      if (node.doorPivot) {
+        node.doorOpenTimer = Math.max(0, (node.doorOpenTimer ?? 0) - dt);
+        const open = (node.doorOpenTimer ?? 0) > 0 ? -1.15 : 0;
+        node.doorPivot.rotation.y +=
+          (open - node.doorPivot.rotation.y) * Math.min(1, dt * 7);
+      }
       if (node.state.occupiedByPlayer) continue;
       if (this.arrest?.vehicle === node) continue;
       const v = node.state;
@@ -8710,7 +9243,9 @@ export class GameEngine {
         while (diff < -Math.PI) diff += Math.PI * 2;
         v.yaw += diff * Math.min(1, dt * 3.5);
 
-        const chaseSpeed = dist > 9 ? 13 + this.profile.wantedStars * 2 : 0;
+        const playerInFavelaChase = Boolean(favelaAt(this.playerX, this.playerZ));
+        const chaseSpeed = dist > 13 && !playerInFavelaChase
+          ? 13 + this.profile.wantedStars * 2 : 0;
         const nx = v.x + Math.sin(v.yaw) * chaseSpeed * dt;
         const nz = v.z + Math.cos(v.yaw) * chaseSpeed * dt;
         const resolved = resolveBuildingCollisions(nx, nz, 1.45, undefined, undefined, v.y);
@@ -8729,7 +9264,17 @@ export class GameEngine {
             v.z += (odz / od) * (3.1 - od);
           }
         }
-        v.y = groundHeightAt(v.x, v.z);
+        // Viatura fica na rua: nunca sobe teto/laje/beco de favela.
+        // Se o jogador está na favela/laje, ela para e o policial
+        // desce pra perseguir a pé (updatePoliceCrew).
+        const vg = vehicleGroundHeightAt(v.x, v.z);
+        if (vg === null) {
+          v.x -= Math.sin(v.yaw) * chaseSpeed * dt;
+          v.z -= Math.cos(v.yaw) * chaseSpeed * dt;
+          v.y = vehicleGroundHeightAt(v.x, v.z) ?? v.y;
+        } else {
+          v.y = vg;
+        }
         node.group.position.set(v.x, v.y, v.z);
         node.group.rotation.y = v.yaw;
 
@@ -8802,19 +9347,34 @@ export class GameEngine {
           n.x = patrolCar.state.x;
           n.z = patrolCar.state.z;
           n.yaw = patrolCar.state.yaw;
-          node.rig.group.visible = false;
+          // Motorista VISÍVEL sentado no banco (policial/socorrista)
+          const cy = Math.cos(patrolCar.state.yaw);
+          const sy = Math.sin(patrolCar.state.yaw);
+          node.rig.group.visible = true;
+          node.rig.group.position.set(
+            patrolCar.state.x - 0.42 * cy + 0.25 * sy,
+            patrolCar.state.y + 0.42,
+            patrolCar.state.z + 0.42 * sy + 0.25 * cy);
+          node.rig.group.rotation.y = patrolCar.state.yaw;
+          n.actionState = 'sentado';
           const distToCar = distance2D(patrolCar.state.x, patrolCar.state.z, this.playerX, this.playerZ);
+          const playerInFavela = Boolean(favelaAt(this.playerX, this.playerZ));
+          const playerHigh = this.playerY - groundHeightAt(this.playerX, this.playerZ) > 2.4 ||
+            this.playerY - patrolCar.state.y > 3;
           if (
-            activePlay &&
-            shouldPoliceExitVehicle(
+            activePlay && n.role === 'policial' &&
+            (shouldPoliceExitVehicle(
               this.profile.wantedStars,
               distToCar,
               false,
               Boolean(this.interiorLocation)
-            )
+            ) || (this.profile.wantedStars > 0 && (playerInFavela || playerHigh) && distToCar < 48))
           ) {
             this.ejectNpcFromVehicle(node, patrolCar);
-            this.showToast(`${n.name} saiu da viatura!`);
+            this.showToast(`🚔 ${n.name} abriu a porta, desceu da viatura e vem a pé!`);
+            const line = 'Parado! Polícia! Mãos na cabeça!';
+            this.voiceSubtitle = { speaker: n.name, text: line };
+            this.voiceTimer = 3.6;
           }
           continue;
         }
@@ -9003,6 +9563,66 @@ export class GameEngine {
           node.policeShootCd = 0.7;
           this.hurtPlayer(8, 'Você foi derrubado pela polícia', n.x, n.z);
           this.showToast('🚔 Policial te derrubou! Para e rende-se [X]');
+        }
+      } else if (!n.fleeing && node.mode === 'favela_andando' && node.gangPatrol?.length) {
+        // Morador andando pela favela (beco/escadaria/rua), pés no
+        // chão e sem atravessar parede (colisão igual jogador).
+        if (node.talkCd && node.talkCd > 0) node.talkCd -= dt;
+        const playerFavela = favelaAt(this.playerX, this.playerZ);
+        const sameFavela = Boolean(playerFavela) && distToPlayer < 60;
+        const weaponOut = !['punho', undefined].includes(this.profile.currentWeapon) &&
+          (this.isAiming || this.punchAnimTimer > 0);
+        const suspicious = sameFavela && distToPlayer < 10 &&
+          (weaponOut || this.profile.wantedStars > 0 ||
+           (this.lastPlayerSpeed > 4.5 && distToPlayer < 6));
+        if (suspicious) {
+          n.yaw = Math.atan2(this.playerX - n.x, this.playerZ - n.z);
+          n.actionState = 'idle';
+          n.behavior = 'conversando';
+          if ((node.talkCd ?? 0) <= 0 && activePlay) {
+            node.talkCd = 18;
+            const line = weaponOut
+              ? 'Guarda essa arma aí, mano. Aqui é comunidade.'
+              : this.profile.wantedStars > 0
+              ? 'E aí, tá procurando quem? Não arruma problema aqui.'
+              : 'Ôpa, devagar aí. Tá procurando quem?';
+            this.voiceSubtitle = { speaker: n.name, text: line };
+            this.voiceTimer = 3.6;
+            audioEngine.speakNpcLine(line, 'cidadao');
+          }
+        } else {
+          if (sameFavela && distToPlayer < 5 && (node.talkCd ?? 0) <= 0 && activePlay &&
+              !weaponOut && this.profile.wantedStars === 0) {
+            node.talkCd = 22;
+            const line = 'E aí, morador? Tá tranquilo aqui na comunidade.';
+            this.voiceSubtitle = { speaker: n.name, text: line };
+            this.voiceTimer = 3.2;
+          }
+          const wp = node.gangPatrol[(node.gangPatrolIdx ?? 0) % node.gangPatrol.length];
+          const wd = distance2D(n.x, n.z, wp[0], wp[1]);
+          if (wd < 1.1) {
+            node.gangPatrolIdx = ((node.gangPatrolIdx ?? 0) + 1) % node.gangPatrol.length;
+            n.actionState = 'idle';
+          } else {
+            const spd = 1.65;
+            const moveYaw = Math.atan2(wp[0] - n.x, wp[1] - n.z);
+            n.yaw = moveYaw;
+            const nx2 = n.x + Math.sin(moveYaw) * spd * dt;
+            const nz2 = n.z + Math.cos(moveYaw) * spd * dt;
+            if (canStepTo(groundHeightAt(n.x, n.z), nx2, nz2, 0.62)) {
+              const res = resolveBuildingCollisions(nx2, nz2, 0.45, undefined, undefined,
+                groundHeightAt(nx2, nz2));
+              const circ = resolveCircleColliders(res.x, res.z, 0.45,
+                groundHeightAt(res.x, res.z), collidersNear(res.x, res.z, 10));
+              n.x = circ.x;
+              n.z = circ.z;
+            } else {
+              node.gangPatrolIdx = ((node.gangPatrolIdx ?? 0) + 1) % node.gangPatrol.length;
+            }
+            n.walkPhase += spd * dt * 2.2;
+            npcMoving = true;
+            n.actionState = 'andar';
+          }
         }
       } else if (n.role === 'comerciante') {
         n.walkPhase = 0;
@@ -9204,6 +9824,87 @@ export class GameEngine {
    * Gangues armadas: guarda/patrulha tranquila (jogador desarmado só
    * recebe aviso), combate justo quando provocado. Só perto do jogador.
    */
+  /**
+   * Confronto gangue × polícia (v2.7): gangue atira em policial que
+   * entra na favela, policial revida buscando posição, morador
+   * desarmado foge. Teto de atiradores (3 gangue + 2 polícia),
+   * sem loop infinito: acalma quando a polícia sai/morre.
+   */
+  private updateGangPoliceCombat(dt: number): void {
+    this.gangPoliceCd -= dt;
+    const officers = this.npcs.filter((n) =>
+      n.state.role === 'policial' && n.state.hp > 0 && !n.state.inVehicleId);
+    if (!officers.length) return;
+    const shoot = (from: NpcRenderNode, to: NpcRenderNode, dmg: number) => {
+      const a = from.state;
+      const b = to.state;
+      a.yaw = Math.atan2(b.x - a.x, b.z - a.z);
+      a.actionState = 'atirar';
+      from.rig.weaponMesh.visible = true;
+      from.rig.muzzleFlash.visible = true;
+      from.gangFlash = 0.09;
+      const fy = groundHeightAt(a.x, a.z) + 1.38;
+      const ty = groundHeightAt(b.x, b.z) + 1.15;
+      const len = Math.max(0.5, Math.hypot(b.x - a.x, ty - fy, b.z - a.z));
+      const tracer = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, len),
+        new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.95 }));
+      tracer.position.set((a.x + b.x) / 2, (fy + ty) / 2, (a.z + b.z) / 2);
+      tracer.lookAt(b.x, ty, b.z);
+      this.scene.add(tracer);
+      this.tracers.push({ mesh: tracer, life: 0.11 });
+      audioEngine.playShot();
+      if (Math.random() < 0.55) this.damageNpc(to, dmg, a.x, a.z);
+    };
+    let gangShooters = 0;
+    for (const node of this.npcs) {
+      if (!node.gangGroup || node.state.hp <= 0 || gangShooters >= 3) continue;
+      const officer = officers
+        .map((o) => ({ o, d: distance2D(o.state.x, o.state.z, node.state.x, node.state.z) }))
+        .filter(({ o, d }) => d < 42 && (favelaAt(o.state.x, o.state.z) ||
+          (this.gangAggro[node.gangGroup!] ?? 0) > 0))
+        .sort((a, b) => a.d - b.d)[0];
+      if (!officer) continue;
+      this.gangAggro[node.gangGroup] = Math.max(this.gangAggro[node.gangGroup] ?? 0, 10);
+      node.gangShootCd = (node.gangShootCd ?? 1) - dt;
+      if (node.gangShootCd <= 0) {
+        node.gangShootCd = 1.3 + Math.random() * 1.1;
+        gangShooters += 1;
+        shoot(node, officer.o, 6 + Math.random() * 6);
+        // Morador comum perto foge/se abaixa (não atira)
+        for (const r of this.npcs) {
+          if (r.gangGroup || r.state.role === 'policial' || r.state.hp <= 0) continue;
+          if (distance2D(r.state.x, r.state.z, node.state.x, node.state.z) < 26) {
+            r.state.fleeing = true;
+          }
+        }
+        if (this.gangPoliceCd <= 0 &&
+            distance2D(this.playerX, this.playerZ, node.state.x, node.state.z) < 70) {
+          this.gangPoliceCd = 14;
+          this.voiceSubtitle = { speaker: node.state.name, text: 'Polícia na favela! Sai daqui, polícia!' };
+          this.voiceTimer = 3.4;
+          this.showToast('🔫 Confronto na favela: gangue × polícia!');
+        }
+      }
+    }
+    let policeShooters = 0;
+    for (const officer of officers) {
+      if (policeShooters >= 2) break;
+      const target = this.npcs
+        .filter((n) => n.gangGroup && n.state.hp > 0 &&
+          (this.gangAggro[n.gangGroup] ?? 0) > 0)
+        .map((n) => ({ n, d: distance2D(n.state.x, n.state.z, officer.state.x, officer.state.z) }))
+        .filter(({ d }) => d < 42)
+        .sort((a, b) => a.d - b.d)[0];
+      if (!target) continue;
+      officer.policeShootCd = (officer.policeShootCd ?? 1) - dt;
+      if (officer.policeShootCd <= 0) {
+        officer.policeShootCd = 1.5 + Math.random();
+        policeShooters += 1;
+        shoot(officer, target.n, 11 + Math.random() * 9);
+      }
+    }
+  }
+
   private updateGang(dt: number, activePlay: boolean): void {
     // Mirar num membro de perto provoca depois de um aviso
     let aimingAtGang: string | null = null;
@@ -9603,6 +10304,16 @@ export class GameEngine {
     const smooth = 1 - Math.exp(-8.5 * dt);
     this.camPosCurrent.lerp(_camDesired, smooth);
     this.camLookCurrent.lerp(_camLook, smooth);
+    if (isInt && this.interiorLocation) {
+      // Parede do interior nunca corta a tela: câmera presa dentro
+      // da sala também depois da suavização (print do hospital).
+      const loc = this.interiorLocation;
+      this.camPosCurrent.x = Math.max(loc.x - loc.width / 2 + 0.85,
+        Math.min(loc.x + loc.width / 2 - 0.85, this.camPosCurrent.x));
+      this.camPosCurrent.z = Math.max(loc.z - loc.depth / 2 + 0.85,
+        Math.min(loc.z + loc.depth / 2 - 0.85, this.camPosCurrent.z));
+      this.camPosCurrent.y = Math.max(0.75, Math.min(3.25, this.camPosCurrent.y));
+    }
 
     const shake = this.trauma * this.trauma * 0.45;
     this.camera.position.set(
@@ -9676,6 +10387,12 @@ export class GameEngine {
       });
     }
 
+    for (const f of MINI_FAVELAS) {
+      blips.push({
+        id: f.id, x: f.x, z: f.z + 23, kind: 'location',
+        color: '#f97316', label: f.name,
+      });
+    }
     for (const v of this.vehicles) {
       if (v.state.occupiedByPlayer) continue;
       blips.push({
@@ -9974,10 +10691,24 @@ export class GameEngine {
         this.showToast('🚕 O táxi chegou e parou na rua do seu lado!');
       }
     } else if (contactId === 'samu') {
-      bringToRoad('veh_samu_1');
-      this.healPlayer(60);
-      this.showToast('🚑 SAMU parou na rua e te atendeu: +60 de vida');
-      this.emitHud();
+      // SAMU despachado: sai dirigindo com sirene até a rua do
+      // jogador, socorrista desce e atende (+60), depois volta.
+      const v = this.vehicles.find((n) => n.state.id === 'veh_samu_1');
+      if (v && v !== this.currentVehicle) {
+        const stop = nearestRoadStop(this.playerX, this.playerZ, 62);
+        v.state.x = stop.x;
+        v.state.z = stop.z;
+        v.state.y = groundHeightAt(stop.x, stop.z);
+        v.state.yaw = stop.yaw;
+        v.state.sirenActive = true;
+        v.group.visible = true;
+        v.group.position.set(stop.x, v.state.y, stop.z);
+        v.group.rotation.y = stop.yaw;
+        const ana = this.npcs.find((n) => n.state.name.includes('Socorrista Ana'));
+        if (ana && !ana.state.inVehicleId) ana.state.inVehicleId = 'veh_samu_1';
+        this.samuDispatch = { phase: 'vindo', timer: 0 };
+        this.showToast('🚑 SAMU a caminho com sirene! Fica na rua que ela para do seu lado');
+      }
     } else if (contactId === 'prefeito') {
       const next = MISSIONS.find((m) => !this.profile.completedMissions.includes(m.id));
       if (next) this.selectMission(next.id);

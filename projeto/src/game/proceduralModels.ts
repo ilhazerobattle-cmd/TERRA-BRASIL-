@@ -752,6 +752,96 @@ export function createFacadeTexture(baseColor: string, anisotropy: number, seed 
   return tex;
 }
 
+const favelaWallCache = new Map<string, THREE.CanvasTexture>();
+/**
+ * Parede de favela no estilo da foto do Gilberto (arte original):
+ * 'tijolo' = tijolo aparente vermelho/marrom com argamassa;
+ * 'bloco' = bloco de concreto cinza sem reboco (juntas marcadas);
+ * 'reboco' = reboco bege/cinza manchado. Cache por estilo+tom.
+ */
+export function createFavelaWallTexture(
+  style: 'tijolo' | 'bloco' | 'reboco', anisotropy: number, seed = 0
+): THREE.CanvasTexture {
+  const key = `${style}|${seed % 4}`;
+  const cached = favelaWallCache.get(key);
+  if (cached) return cached;
+  const tex = makeCanvasTexture(
+    256, 256,
+    (ctx, w, h) => {
+      const rand = seededRand(171240 + (seed % 4) * 97 + style.length * 31);
+      if (style === 'tijolo') {
+        ctx.fillStyle = '#b8a58c'; // argamassa
+        ctx.fillRect(0, 0, w, h);
+        const bh = 16; const bw = 52;
+        for (let row = 0; row * bh < h; row++) {
+          const off = (row % 2) * (bw / 2);
+          for (let x = -bw; x < w + bw; x += bw) {
+            const tone = 0.82 + rand() * 0.38;
+            const r = Math.round(152 * tone);
+            const g = Math.round(88 * tone);
+            const b = Math.round(62 * tone);
+            ctx.fillStyle = `rgb(${r},${g},${b})`;
+            ctx.fillRect(x + off + 2, row * bh + 2, bw - 4, bh - 4);
+            ctx.fillStyle = 'rgba(255,220,190,0.13)';
+            ctx.fillRect(x + off + 2, row * bh + 2, bw - 4, 3);
+            if (rand() < 0.16) { // tijolo queimado/escuro
+              ctx.fillStyle = 'rgba(70,42,32,0.45)';
+              ctx.fillRect(x + off + 2, row * bh + 2, bw - 4, bh - 4);
+            }
+          }
+        }
+      } else if (style === 'bloco') {
+        ctx.fillStyle = '#8f8b82';
+        ctx.fillRect(0, 0, w, h);
+        const bh = 32; const bw = 64;
+        for (let row = 0; row * bh < h; row++) {
+          const off = (row % 2) * (bw / 2);
+          for (let x = -bw; x < w + bw; x += bw) {
+            const tone = 0.88 + rand() * 0.24;
+            const v = Math.round(143 * tone);
+            ctx.fillStyle = `rgb(${v},${v - 4},${v - 12})`;
+            ctx.fillRect(x + off + 2, row * bh + 2, bw - 4, bh - 4);
+          }
+        }
+        ctx.strokeStyle = 'rgba(70,66,58,0.8)';
+        ctx.lineWidth = 3;
+        for (let y = 0; y <= h; y += bh) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+        }
+      } else {
+        const bases = ['#b3a284', '#a89a80', '#9d968a', '#b09a7d'];
+        ctx.fillStyle = bases[seed % 4];
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 14; i++) stain(ctx, w, h, rand, 'rgba(96,82,62,0.16)', 20, 70);
+        // remendo de tijolo/bloco aparecendo no reboco
+        for (let i = 0; i < 2; i++) {
+          const px = rand() * (w - 80); const py = rand() * (h - 70);
+          ctx.fillStyle = i ? '#8d8578' : '#9a5f45';
+          ctx.fillRect(px, py, 46 + rand() * 30, 34 + rand() * 26);
+        }
+      }
+      speckle(ctx, w, h, rand, 2200,
+        ['rgba(255,252,244,0.16)', 'rgba(60,50,40,0.20)'], 2);
+      for (let i = 0; i < 8; i++) { // escorrido de chuva
+        const x = rand() * w;
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, 'rgba(64,56,46,0.32)');
+        grad.addColorStop(1, 'rgba(64,56,46,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, 0, 3 + rand() * 6, h);
+      }
+      const baseGrad = ctx.createLinearGradient(0, h - 46, 0, h);
+      baseGrad.addColorStop(0, 'rgba(56,48,40,0)');
+      baseGrad.addColorStop(1, 'rgba(56,48,40,0.45)');
+      ctx.fillStyle = baseGrad;
+      ctx.fillRect(0, h - 46, w, 46);
+    },
+    1, 1, anisotropy, true
+  );
+  favelaWallCache.set(key, tex);
+  return tex;
+}
+
 const roofTexCache = new Map<string, THREE.CanvasTexture>();
 /** Telhado: telha de barro (fileiras) ou zinco ondulado enferrujado. */
 export function createRoofTexture(kind: 'telha' | 'zinco', anisotropy: number): THREE.CanvasTexture {
@@ -1111,7 +1201,9 @@ function buildShopInterior(
     accessory: loc.id === 'banco' ? 'juliete' : loc.id === 'loja_armas' ? 'bone_aba' : 'none',
     tattoo: 'none',
   }, undefined, { articulatedArms: loc.id === 'loja_armas' || loc.id === 'delegacia' });
-  attendant.group.position.set(-counterHalf + 1.1, 0.14, -hd + 1.35);
+  attendant.group.position.set(
+    loc.id === 'hospital' ? 1.8 : -counterHalf + 1.1, 0.14,
+    loc.id === 'hospital' ? -hd + 6.2 : -hd + 1.35);
   // Capitão da Casa das Armas e PM da delegacia com pistola numa mão só
   if (loc.id === 'loja_armas' || loc.id === 'delegacia') {
     poseWeaponGrip(attendant, 'carregar');
@@ -1166,11 +1258,50 @@ function buildShopInterior(
     shelf(sideX, 1.8, -Math.PI / 2);
   }
   switch (loc.id) {
-    case 'hospital':
+    case 'hospital': {
       bed(-sideX, midZ); bed(sideX, midZ); bed(-sideX, -hd + 4.6);
       box(0, 2.0, -hd + 0.4, 0.35, 1.1, 0.12, shopMat('#dc2626', 0.5));
       box(0, 2.0, -hd + 0.4, 1.1, 0.35, 0.12, shopMat('#dc2626', 0.5));
+      // MÉDICO DE VERDADE (v2.7): jaleco branco comprido, estetoscópio
+      // e placa com nome no balcão; enfermeira ao lado das macas.
+      const coat = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.85, 0.4), shopMat('#ffffff', 0.35));
+      coat.position.set(1.8, 0.72, -hd + 6.2);
+      coat.userData.keep = true;
+      g.add(coat);
+      const steth = new THREE.Mesh(
+        new THREE.TorusGeometry(0.16, 0.025, 6, 18), shopMat('#1f2937'));
+      steth.position.set(1.8, 1.32, -hd + 6.43);
+      steth.userData.keep = true;
+      g.add(steth);
+      const docSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.6, 0.55),
+        new THREE.MeshStandardMaterial({
+          map: createSignTexture('Dra. Camila — Médica do SAMU', '#ffffff', '#b91c1c', 4),
+          roughness: 0.5,
+        }));
+      docSign.position.set(1.8, 2.2, -hd + 6.2);
+      g.add(docSign);
+      const nurse = createCharacterMesh({
+        skinTone: '#d9a077', hairStyle: 'curto', hairColor: '#3b2314',
+        outfit: 'regata_branca' as never, pants: 'calca_preta',
+        accessory: 'none', tattoo: 'none',
+      });
+      nurse.group.position.set(sideX - 1.2, 0.14, midZ + 1.6);
+      nurse.group.rotation.y = Math.PI;
+      nurse.group.userData.keep = true;
+      g.add(nurse.group);
+      const nurseSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.2, 0.5),
+        new THREE.MeshStandardMaterial({
+          map: createSignTexture('Enfermeira Paula', '#e0f2fe', '#0369a1', 4),
+          roughness: 0.5,
+        }));
+      nurseSign.position.set(sideX - 1.2, 2.15, midZ + 1.6);
+      nurseSign.rotation.y = Math.PI;
+      g.add(nurseSign);
       break;
+    }
     case 'bombeiros':
       for (let i = 0; i < 3; i++) box(-sideX, 1.15, -1.6 + i * 1.7, 0.8, 2.3, 1.3, shopMat('#dc2626', 0.12));
       for (let i = 0; i < 3; i++) {

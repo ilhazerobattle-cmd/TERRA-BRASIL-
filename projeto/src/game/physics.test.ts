@@ -76,5 +76,5 @@ test('preço de casa varia por cidade (praia mais cara que vilarejo)', () => {
 test('terreno da praia desce pro mar e serra sobe', () => {
   assert.ok(groundHeightAt(2150, 1720) < -1.5, 'fundo do oceano');
   assert.ok(groundHeightAt(1965, 1720) > -0.6, 'areia seca');
-  assert.ok(groundHeightAt(0, -150) > 8, 'morro do mirante');
+  assert.ok(groundHeightAt(60, -150) > 2, 'morro do mirante (fora da rodovia)');
 });
