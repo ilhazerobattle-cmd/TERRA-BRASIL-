@@ -7,7 +7,7 @@ import {
   WorldLocation,
 } from './types';
 
-export const VERSION_MARK = 'terra-brasil tudo-com-fisica · 17/12';
+export const VERSION_MARK = 'terra-brasil sem-placa · 17/12';
 
 export const WORLD_HALF_EXTENT = 3000; // mundo 6.000 x 6.000 m
 export const ROAD_COORDS = [-60, 0, 60] as const;
@@ -273,7 +273,7 @@ export const FAVELA_HOUSES: FavelaHouse[] = (() => {
  * AS 20 FAVELAS (v2.7, pedido do Gilberto): Morro da Esperança +
  * 19 comunidades separadas pelo mapa, todas no estilo da foto
  * (tijolo aparente/bloco cinza, laje, telha ondulada, caixa azul),
- * placa com nome na entrada e barricada que barra carro/viatura
+ * SEM placa na entrada (17/12) e barricada que barra carro/viatura
  * (passagem estreita só pedestre/moto devagar). baseY = altura da
  * plataforma assentada no terreno (auditada fora de rua/água/prédio).
  */

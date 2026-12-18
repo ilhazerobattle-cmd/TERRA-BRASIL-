@@ -6,8 +6,8 @@ import {
 } from './worldLogic';
 import { MINI_FAVELAS, MINI_FAVELA_HOUSES, WORLD_LOCATIONS, VERSION_MARK } from './worldData';
 
-test('marca v2.7 tudo-com-fisica', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil tudo-com-fisica · 17/12');
+test('marca v2.8 sem-placa', () => {
+  assert.equal(VERSION_MARK, 'terra-brasil sem-placa · 17/12');
 });
 
 test('altura unica = topo desenhado (carro/pe nao afunda)', () => {

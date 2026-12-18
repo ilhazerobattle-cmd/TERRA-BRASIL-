@@ -2323,7 +2323,7 @@ export class GameEngine {
 
   /**
    * AS 19 MINI-FAVELAS (total 20 com o Morro da Esperança): estilo
-   * da foto do Gilberto, placa com nome, barricada na entrada,
+   * da foto do Gilberto, SEM placa na entrada, barricada,
    * plataforma sólida assentada, LOD agressivo (perto detalhado
    * fundido, meio blocos, longe billboard) pro Moto G9.
    */
@@ -2414,17 +2414,8 @@ export class GameEngine {
           g.add(tank);
         }
       });
-      // Placa com o nome na entrada + barricada (gap 2 m só a pé/moto)
-      const signMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(13.5, 2.2),
-        new THREE.MeshStandardMaterial({
-          map: createSignTexture(f.name.toUpperCase(), '#14532d', '#facc15', maxAniso),
-          side: THREE.DoubleSide, roughness: 0.6,
-        }));
-      signMesh.position.set(f.x, f.baseY + 4.6, f.z + 23);
-      g.add(signMesh);
-      box(f.x - 5.8, f.baseY + 2.2, f.z + 23, 0.5, 4.4, 0.5, concrete);
-      box(f.x + 5.8, f.baseY + 2.2, f.z + 23, 0.5, 4.4, 0.5, concrete);
+      // SEM placa na entrada (pedido do Gilberto 17/12): só a
+      // barricada (gap 2 m só a pé/moto). Nome fica no GPS/minimapa.
       const seg = (cx: number, w: number) => {
         const n = Math.max(1, Math.round(w / 1.6));
         for (let i = 0; i < n; i++) {
@@ -2472,7 +2463,8 @@ export class GameEngine {
       const bb = new THREE.Mesh(
         new THREE.PlaneGeometry(64, 13),
         new THREE.MeshBasicMaterial({
-          map: createSignTexture(f.name.toUpperCase(), '#8a5a44', '#ffffff', maxAniso),
+          // LOD longe SEM nome (sem placa): só textura de parede
+          map: createFavelaWallTexture('tijolo', maxAniso, f.seed),
           transparent: false,
         }));
       bb.position.set(f.x, f.baseY + 6.5, f.z);
@@ -2793,12 +2785,11 @@ export class GameEngine {
       }
     }
 
-    // Arco de entrada com placa + bandeirinhas de festa
+    // Arco de entrada SEM placa (pedido do Gilberto 17/12) +
+    // bandeirinhas de festa. Nome fica no GPS/minimapa/aviso na tela.
     box(185.2, 3.1, -12, 1.15, 6.2, 1.15, mat('#c98a3d'), true);
     box(194.8, 3.1, -12, 1.15, 6.2, 1.15, mat('#5d8aa8'), true);
     box(190, 6.35, -12, 11.4, 0.5, 1.3, mat('#14532d'));
-    sign('MORRO DA ESPERANÇA', 190, 5.35, -11.35, 10.6, '#14532d', '#facc15');
-    sign('MORRO DA ESPERANÇA', 190, 5.35, -12.65, 10.6, '#14532d', '#facc15', Math.PI);
     const flagColors = ['#4f9a5f', '#d9b84a', '#5d8aa8', '#c46a7d', '#c97e4a'];
     for (const fz of [-12, -40]) {
       for (let i = 0; i < 17; i++) {
@@ -2902,7 +2893,6 @@ export class GameEngine {
     box(195.4, 1.25, -13, 0.5, 2.5, 3.2, mat('#b91c1c', 0.8));
     box(183.2, 1.5, -17, 2.6, 3.0, 2.6, mat('#e7ddc8', 0.9));
     box(183.2, 3.25, -17, 3.2, 0.5, 3.2, mat('#b91c1c', 0.85));
-    sign('ENTRADA DO MORRO', 190, 3.1, -11.2, 7.5, '#7f1d1d', '#facc15');
     // Cancela listrada LEVANTADA + faixa sinalizando a passagem livre
     const gateArm = box(187.6, 3.6, -13, 5.2, 0.16, 0.16, mat('#e8e4da', 0.5));
     gateArm.rotation.z = 0.62;
@@ -2911,7 +2901,6 @@ export class GameEngine {
       stripe.rotation.z = 0.62;
     }
     box(190, 0.15, -13, 5.6, 0.03, 7, mat('#c9a94e', 0.85)); // faixa da passagem
-    sign('BARRICADA — SÓ A PÉ/MOTO', 190, 2.2, -8.6, 6.5, '#7c2d12', '#fde68a');
     for (const cx of [186.5, 193.5]) {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 10), mat('#ea580c', 0.7));
       cone.position.set(cx, 0.55, -9.5); g.add(cone);
