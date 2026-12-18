@@ -13,7 +13,7 @@ import {
 } from './worldLogic';
 
 test('marca v2.9 parede-solida', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil sertao-de-verdade · 18/12');
+  assert.equal(VERSION_MARK, 'terra-brasil lod-3-niveis · 18/12');
 });
 
 test('colete absorve antes da vida e dano pode matar', () => {

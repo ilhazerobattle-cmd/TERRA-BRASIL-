@@ -4,7 +4,7 @@ import { planChunkStreaming, groundHeightAt } from './worldLogic';
 import { FAVELA, FAVELA_HOUSES, MORRO_BOTTOM, MORRO_SOLID, VERSION_MARK } from './worldData';
 
 test('marca da v2.7 tudo-com-fisica', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil sertao-de-verdade · 18/12');
+  assert.equal(VERSION_MARK, 'terra-brasil lod-3-niveis · 18/12');
 });
 
 test('morro sólido: toda faixa desce abaixo do terreno e do oceano', () => {

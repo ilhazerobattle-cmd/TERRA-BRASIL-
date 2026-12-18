@@ -12,10 +12,27 @@ import {
 } from './realModels';
 import { makeWaterMaterial, WaterMaterial } from './water';
 import {
+  lodDistancesForTier,
+  lodLevelForDistance,
+  makeBeachBillboard,
+  makeBeachLow,
   makeBuildingBillboard,
   makeBuildingLow,
+  makeCentroPropsLow,
   makeFavelaBillboard,
   makeFavelaLow,
+  makeLodEmpty,
+  makeMiranteLow,
+  makeNpcBillboard,
+  makeNpcLow,
+  makeRegionPadLow,
+  makeRunwayLow,
+  makeSertaoBillboard,
+  makeSertaoLow,
+  makeSignLow,
+  makeStreetPropsLow,
+  makeVehicleBillboard,
+  makeVehicleLow,
   vegImpostorGeometry,
   vegImpostorMaterial,
 } from './lod';
@@ -241,6 +258,10 @@ interface VehicleRenderNode {
   doorOpenTimer?: number;
   spinVel?: number;
   exploded?: boolean;
+  /** LOD v3.2: meio low-poly + longe imagem 2D (perto = group). */
+  lodLow?: THREE.Group;
+  lodFar?: THREE.Sprite;
+  lodLevel?: number;
   /** Velocidade horizontal do helicóptero (frente + lateral). */
   velX?: number;
   velZ?: number;
@@ -249,6 +270,10 @@ interface VehicleRenderNode {
 interface NpcRenderNode {
   state: NPCEntityState;
   rig: CharacterRig;
+  /** LOD v3.2: meio pessoa low-poly + longe imagem 2D (perto = rig). */
+  lodLow?: THREE.Group;
+  lodFar?: THREE.Sprite;
+  lodLevel?: number;
   wanderTimer: number;
   /** NPC controlado pelo sistema de trabalhos (paciente, passageiro, ajudante...). */
   jobTag?: string;
@@ -582,13 +607,14 @@ export class GameEngine {
   // Mapa grande em pedaços: só perto do jogador fica montado
   private chunks = new Map<string, { group: THREE.Group; level: number }>();
   private buildingGroups = new Map<string, THREE.Group>();
-  // LOD 3 níveis: perto completo, meio low poly, longe imagem 2D
+  // LOD COMPLETO 3 níveis (v3.2): perto completo, meio low-poly,
+  // longe imagem 2D/caixa simples. scale = tamanho do lugar (shopping
+  // e sertão trocam mais longe que casinha); category pra auditoria.
   private lodEntries: {
     id: string; x: number; z: number;
     near: THREE.Object3D; mid: THREE.Object3D; far: THREE.Object3D;
-    level: number;
+    level: number; scale: number; category: string;
   }[] = [];
-  private farGroups: { group: THREE.Group; x: number; z: number; range: number }[] = [];
   private sunLight: THREE.DirectionalLight | null = null;
   private streamTimer = 0;
   private currentRegion = 'Lagoa do Mato';
@@ -691,6 +717,8 @@ export class GameEngine {
     laneShift: number; overtake: 0 | 1 | 2;
     kind: VehicleKind; variant: string; len: number; active: boolean;
     riderHelmet: boolean; garupa: boolean;
+    /** LOD v3.2 do trânsito: meio low-poly + longe imagem 2D. */
+    lodLow?: THREE.Group; lodFar?: THREE.Sprite; lodLevel?: number;
   }[] = [];
   private trafficPeds: {
     group: THREE.Group; bodyGroup: THREE.Group; legL: THREE.Object3D; legR: THREE.Object3D;
@@ -733,6 +761,7 @@ export class GameEngine {
     this.spawnVehicles();
     this.spawnNpcs();
     this.buildTraffic();
+    this.attachActorLod(); // LOD meio/longe de veículo, trânsito e NPC
     this.bindEvents();
 
     // História v3.0: restaura missão/etapa/escolha do save; sem save
@@ -950,11 +979,32 @@ export class GameEngine {
         },
         lod: () => ({
           counts: [0, 1, 2, 3].map((l) => this.lodEntries.filter((e) => e.level === l).length),
+          total: this.lodEntries.length,
+          porCategoria: Object.fromEntries(
+            [...new Set(this.lodEntries.map((e) => e.category))].map((cat) => [
+              cat,
+              [0, 1, 2, 3].map((l) => this.lodEntries
+                .filter((e) => e.category === cat && e.level === l).length),
+            ])),
           favela: this.lodEntries.find((e) => e.id === 'morro_esperanca')?.level,
+          sertao: this.lodEntries.find((e) => e.id === 'sertao_acude')?.level,
+          praia: this.lodEntries.find((e) => e.id === 'praia_orla')?.level,
           lojaArmas: this.lodEntries.find((e) => e.id === 'loja_armas')?.level,
+          shopping: this.lodEntries.find((e) => e.id === 'shopping')?.level,
+          distancias: lodDistancesForTier(this.qualityTier),
+          atores: {
+            veiculos: [0, 1, 2, 3].map((l) => this.vehicles.filter((v) => v.lodLevel === l).length),
+            transito: [0, 1, 2, 3].map((l) => this.trafficCars
+              .filter((c) => c.active && c.lodLevel === l).length),
+            npcs: [0, 1, 2, 3].map((l) => this.npcs.filter((n) => n.lodLevel === l).length),
+          },
           chunkLevels: [...this.chunks.values()].reduce(
             (acc: Record<number, number>, c) => ((acc[c.level] = (acc[c.level] ?? 0) + 1), acc), {}),
         }),
+        setQuality: (mode: 'leve' | 'normal' | 'bonito') => {
+          this.setQualityMode(mode);
+          return this.qualityTier;
+        },
         drops: () => this.drops.map((d) => ({ x: d.x, z: d.z, cash: d.cash, ammo: d.ammo })),
         // Auditoria tudo-fixo: pedaços de terreno presentes/fila
         auditTerrain: () => ({
@@ -1331,7 +1381,7 @@ export class GameEngine {
     this.qualityTier = mode === 'leve' ? 0 : mode === 'bonito' ? 2 : 1;
     this.qualityCooldown = 4;
     try { localStorage.setItem('terra-brasil-qualidade', mode); } catch { /* ok */ }
-    this.applyQualityTier();
+    this.applyQualityTier(false);
     this.emitHud();
   }
 
@@ -1369,7 +1419,12 @@ export class GameEngine {
       const total = this.rain.geometry.attributes.position.count;
       this.rain.geometry.setDrawRange(0, tier === 0 ? Math.floor(total / 3) : tier === 1 ? Math.floor(total * 0.65) : total);
     }
-    if (restream) this.updateWorldStreaming(true);
+    // Trocar qualidade só muda distância de LOD/DPR: o mundo NÃO é
+    // reconstruído (antes o restream forçado remontava os chunks e
+    // cintilava no Moto G9). Nível novo aplica na hora, sem rebuild.
+    void restream;
+    this.updateLod();
+    this.updateActorLod();
   }
 
   private drawRangeScale(): number {
@@ -1706,7 +1761,7 @@ export class GameEngine {
       }
       mergeStaticGroup(g);
       this.scene.add(g);
-      this.farGroups.push({ group: g, x: r.x, z: r.z, range: 620 });
+      this.registerLod(`regiao_${r.name}`, r.x, r.z, g, makeRegionPadLow(r), makeLodEmpty(), 2.2, 'regiao');
     }
     // Vagas marcadas das regiões (1 carro estacionado por cidade)
     const padTex = null; void padTex;
@@ -1729,7 +1784,7 @@ export class GameEngine {
       }
       mergeStaticGroup(g);
       this.scene.add(g);
-      this.farGroups.push({ group: g, x: pad.x, z: pad.z, range: 620 });
+      this.registerLod(`vaga_${pad.id}`, pad.x, pad.z, g, makeLodEmpty(), makeLodEmpty(), 1.1, 'prop');
     }
     // Placas: entrada de cada cidade/vilarejo + destinos nos cruzamentos
     const poleMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.5, metalness: 0.5 });
@@ -1752,7 +1807,7 @@ export class GameEngine {
       g.position.set(x, groundHeightAt(x, z), z);
       g.rotation.y = rotY;
       this.scene.add(g);
-      this.farGroups.push({ group: g, x, z, range: 460 });
+      this.registerLod(`placa_${x}_${z}`, x, z, g, makeSignLow(x, z, rotY, 7.4, 1.7, bg), makeLodEmpty(), 1.15, 'prop');
     };
     for (const r of REGIONS) {
       if (r.name === 'Vila Brasil' || r.kind === 'favela') continue;
@@ -1805,7 +1860,7 @@ export class GameEngine {
     hMark.position.set(86, 0.145, -28);
     runway.add(hMark);
     this.scene.add(runway);
-    this.farGroups.push({ group: runway, x: 88, z: -42, range: 700 });
+    this.registerLod('pista_aeroporto', 88, -42, runway, makeRunwayLow(), makeLodEmpty(), 1.5, 'prop');
   }
 
   /**
@@ -1814,7 +1869,7 @@ export class GameEngine {
    * da rodoviária e o sertão de verdade — caatinga com xique-xique
    * e mandacaru, casa de taipa, açude e cerca de madeira. Tudo
    * fundido (mergeStaticGroup) e com culling por distância
-   * (farGroups) pro Moto G9; topos sempre separados (sem piscar).
+   * (LOD 3 níveis) pro Moto G9; topos sempre separados (sem piscar).
    */
   private buildMundoCearense(maxAniso: number): void {
     const mat = (c: string, r = 0.85) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
@@ -1841,7 +1896,7 @@ export class GameEngine {
       g.rotation.y = b.placaRotY;
       mergeStaticGroup(g);
       this.scene.add(g);
-      this.farGroups.push({ group: g, x: b.placaX, z: b.placaZ, range: 460 });
+      this.registerLod(`bairro_${b.nome}`, b.placaX, b.placaZ, g, makeSignLow(b.placaX, b.placaZ, b.placaRotY, 6.4, 1.35), makeLodEmpty(), 1.1, 'prop');
     }
 
     // ---- Centro: escola SEJA por fora, feira e rodoviária ----
@@ -1913,7 +1968,7 @@ export class GameEngine {
       g.add(rodSign);
       mergeStaticGroup(g);
       this.scene.add(g);
-      this.farGroups.push({ group: g, x: 0, z: 0, range: 540 });
+      this.registerLod('centro_cearense', 0, 0, g, makeCentroPropsLow(), makeLodEmpty(), 1.5, 'prop');
     }
 
     // ---- Sertão do Açude DE VERDADE (v3.1): caatinga cearense ----
@@ -2175,7 +2230,7 @@ export class GameEngine {
       bode(-1943, -1657, 0.9, '#e8e0d0');
       mergeStaticGroup(g);
       this.scene.add(g);
-      this.farGroups.push({ group: g, x: -1900, z: -1700, range: 720 });
+      this.registerLod('sertao_acude', -1920, -1630, g, makeSertaoLow(), makeSertaoBillboard(), 2.3, 'sertao');
     }
   }
 
@@ -2198,37 +2253,180 @@ export class GameEngine {
 
   private registerLod(
     id: string, x: number, z: number,
-    near: THREE.Object3D, mid: THREE.Object3D, far: THREE.Object3D
+    near: THREE.Object3D, mid: THREE.Object3D, far: THREE.Object3D,
+    scale = 1, category = 'predio'
   ): void {
     this.scene.add(near, mid, far);
-    this.lodEntries.push({ id, x, z, near, mid, far, level: -1 });
+    mid.visible = false;
+    far.visible = false;
+    this.lodEntries.push({ id, x, z, near, mid, far, level: -1, scale, category });
   }
 
-  /** Troca o nível de LOD pela distância (com histerese pra não piscar). */
+  /**
+   * Troca o nível de LOD pela distância, com histerese (não pisca na
+   * fronteira) e distância conforme a qualidade Leve/Normal/Bonito.
+   * Só liga/desliga visibilidade: NUNCA reconstrói o mundo.
+   */
   private updateLod(): void {
-    const tier = this.qualityTier;
-    const nearD = tier === 0 ? 62 : tier === 1 ? 96 : 200;
-    const midD = tier === 0 ? 170 : tier === 1 ? 260 : 480;
-    const farD = tier === 0 ? 600 : tier === 1 ? 800 : 1150;
+    const dist = lodDistancesForTier(this.qualityTier);
     for (const e of this.lodEntries) {
       const d = distance2D(this.playerX, this.playerZ, e.x, e.z);
-      let level: number;
-      if (e.level < 0) {
-        level = d < nearD ? 0 : d < midD ? 1 : d < farD ? 2 : 3;
-      } else if (e.level === 0) {
-        level = d > midD + 14 ? 2 : d > nearD + 10 ? 1 : 0;
-      } else if (e.level === 1) {
-        level = d < nearD - 8 ? 0 : d > midD + 14 ? 2 : 1;
-      } else if (e.level === 2) {
-        level = d < nearD - 8 ? 0 : d < midD - 14 ? 1 : d > farD ? 3 : 2;
-      } else {
-        level = d < farD - 70 ? 2 : 3;
-      }
+      const level = lodLevelForDistance(d, e.level, dist, e.scale);
       if (level !== e.level) {
         e.level = level;
         e.near.visible = level === 0;
         e.mid.visible = level === 1;
         e.far.visible = level === 2;
+      }
+    }
+  }
+
+  /**
+   * LOD de veículo/NPC/trânsito (v3.2): perto modelo completo, meio
+   * low-poly, longe imagem 2D, depois some. Quem o jogador dirige e
+   * quem está em cena de prisão/trabalho fica sempre no perto.
+   * Roda no ritmo do streaming (0,45 s); a posição dos objetos do
+   * meio/longe sincroniza todo frame em syncLodObjects().
+   */
+  private updateActorLod(): void {
+    const tier = this.qualityTier;
+    const nearD = tier === 0 ? 30 : tier === 1 ? 40 : 60;
+    const midD = tier === 0 ? 82 : tier === 1 ? 115 : 170;
+    const farD = tier === 0 ? 170 : tier === 1 ? 240 : 360;
+    const levelOf = (d: number, prev: number, mult = 1): number => {
+      // Mesma histerese dos prédios, em escala de pessoa/veículo
+      return lodLevelForDistance(d, prev,
+        { near: nearD * mult, mid: midD * mult, far: farD * mult });
+    };
+    for (const v of this.vehicles) {
+      if (!v.lodLow || !v.lodFar) continue;
+      const d = distance2D(this.playerX, this.playerZ, v.state.x, v.state.z);
+      const big = v.state.kind === 'aviao' || v.state.kind === 'helicoptero'
+        || v.state.kind === 'caminhao_lixo' || v.state.kind === 'van_onibus';
+      const level = v === this.currentVehicle || v.state.occupiedByPlayer
+        ? 0 : levelOf(d, v.lodLevel ?? -1, big ? 1.9 : 1.25);
+      v.lodLevel = level;
+      v.group.visible = level === 0;
+      v.lodLow.visible = level === 1;
+      v.lodFar.visible = level === 2;
+    }
+    for (const c of this.trafficCars) {
+      if (!c.lodLow || !c.lodFar) continue;
+      if (!c.active) {
+        c.group.visible = false;
+        c.lodLow.visible = false;
+        c.lodFar.visible = false;
+        continue;
+      }
+      const d = distance2D(this.playerX, this.playerZ, c.group.position.x, c.group.position.z);
+      const level = levelOf(d, c.lodLevel ?? -1, 1.25);
+      c.lodLevel = level;
+      c.group.visible = level === 0;
+      c.lodLow.visible = level === 1;
+      c.lodFar.visible = level === 2;
+    }
+    for (const node of this.npcs) {
+      if (!node.lodLow || !node.lodFar) continue;
+      const n = node.state;
+      const d = distance2D(this.playerX, this.playerZ, n.x, n.z);
+      const emCena = Boolean(node.arrestControlled || node.jobTag || n.inVehicleId
+        || (n.exitAnimTimer && n.exitAnimTimer > 0));
+      const level = emCena ? 0 : levelOf(d, node.lodLevel ?? -1);
+      node.lodLevel = level;
+      if (level === 0) {
+        // Perto: rig completo (a visibilidade fina continua no streaming)
+        if (!n.inVehicleId) node.rig.group.visible = true;
+        node.lodLow.visible = false;
+        node.lodFar.visible = false;
+      } else {
+        node.rig.group.visible = false;
+        node.lodLow.visible = level === 1;
+        node.lodFar.visible = level === 2;
+      }
+    }
+    this.syncLodObjects();
+  }
+
+  /** Cria os objetos de LOD (meio/longe) de quem ainda não tem. */
+  private attachActorLod(): void {
+    for (const v of this.vehicles) {
+      if (v.lodLow) continue;
+      v.lodLow = makeVehicleLow(v.state.kind, v.state.color);
+      v.lodFar = makeVehicleBillboard(v.state.kind, v.state.color);
+      v.lodLow.visible = false;
+      v.lodFar.visible = false;
+      v.lodLevel = -1;
+      this.scene.add(v.lodLow, v.lodFar);
+    }
+    for (const c of this.trafficCars) {
+      if (c.lodLow) continue;
+      c.lodLow = makeVehicleLow(c.kind,
+        c.kind === 'policia' ? '#1e293b' : c.kind === 'ambulancia' ? '#f8fafc'
+          : c.kind === 'taxi' ? '#facc15' : c.kind === 'moto' ? '#b03a30' : '#c8ccd2');
+      c.lodFar = makeVehicleBillboard(c.kind,
+        c.kind === 'policia' ? '#1e293b' : c.kind === 'ambulancia' ? '#f8fafc'
+          : c.kind === 'taxi' ? '#facc15' : c.kind === 'moto' ? '#b03a30' : '#c8ccd2');
+      c.lodLow.visible = false;
+      c.lodFar.visible = false;
+      c.lodLevel = -1;
+      this.scene.add(c.lodLow, c.lodFar);
+    }
+    for (const node of this.npcs) {
+      if (node.lodLow) continue;
+      node.lodLow = makeNpcLow(node.state.shirtColor, node.state.pantsColor, node.state.skinTone);
+      node.lodFar = makeNpcBillboard(node.state.shirtColor);
+      if (node.scale) {
+        node.lodLow.scale.setScalar(node.scale);
+        node.lodFar.scale.multiplyScalar(node.scale);
+      }
+      node.lodLow.visible = false;
+      node.lodFar.visible = false;
+      node.lodLevel = -1;
+      this.scene.add(node.lodLow, node.lodFar);
+    }
+  }
+
+  /** Posição/rotação dos objetos meio/longe acompanha o dono todo frame. */
+  private syncLodObjects(): void {
+    for (const v of this.vehicles) {
+      if (v.lodLow && v.lodFar && v.lodLevel !== undefined && v.lodLevel >= 0) {
+        v.group.visible = v.lodLevel === 0;
+        v.lodLow.visible = v.lodLevel === 1;
+        v.lodFar.visible = v.lodLevel === 2;
+      }
+      if (v.lodLevel === 1 && v.lodLow) {
+        v.lodLow.position.copy(v.group.position);
+        v.lodLow.rotation.copy(v.group.rotation);
+      } else if (v.lodLevel === 2 && v.lodFar) {
+        v.lodFar.position.set(v.state.x, v.state.y, v.state.z);
+      }
+    }
+    for (const c of this.trafficCars) {
+      if (c.lodLow && c.lodFar && c.lodLevel !== undefined && c.lodLevel >= 0) {
+        c.group.visible = c.active && c.lodLevel === 0;
+        c.lodLow.visible = c.active && c.lodLevel === 1;
+        c.lodFar.visible = c.active && c.lodLevel === 2;
+      }
+      if (c.lodLevel === 1 && c.lodLow) {
+        c.lodLow.position.copy(c.group.position);
+        c.lodLow.rotation.copy(c.group.rotation);
+      } else if (c.lodLevel === 2 && c.lodFar) {
+        c.lodFar.position.copy(c.group.position);
+      }
+    }
+    for (const node of this.npcs) {
+      if (node.lodLow && node.lodFar && node.lodLevel !== undefined && node.lodLevel >= 0) {
+        node.rig.group.visible = node.lodLevel === 0 && !node.state.inVehicleId;
+        node.lodLow.visible = node.lodLevel === 1;
+        node.lodFar.visible = node.lodLevel === 2;
+      }
+      if (node.lodLevel === 1 && node.lodLow) {
+        node.lodLow.position.set(node.state.x,
+          groundHeightAt(node.state.x, node.state.z), node.state.z);
+        node.lodLow.rotation.y = node.state.yaw;
+      } else if (node.lodLevel === 2 && node.lodFar) {
+        node.lodFar.position.set(node.state.x,
+          groundHeightAt(node.state.x, node.state.z), node.state.z);
       }
     }
   }
@@ -2268,47 +2466,10 @@ export class GameEngine {
       this.chunks.set(key, { group, level: ring });
       if (old) disposeChunk(old.group);
     }
-    // LOD 3 níveis dos prédios/favela (perto/meio low poly/longe 2D)
+    // LOD COMPLETO (v3.2): prédio, favela, sertão, praia, props,
+    // veículo, trânsito e NPC — perto/meio/longe com histerese.
     this.updateLod();
-    for (const f of this.farGroups) {
-      // Culling por distância + frustum grosseiro: grupo longe e atrás
-      // da câmera não desenha (pooling/culling pro Moto G9, sem pop
-      // perto: só corta além de 130 m e bem atrás da visão).
-      const fd = distance2D(this.playerX, this.playerZ, f.x, f.z);
-      let visible = fd < f.range * this.drawRangeScale();
-      if (visible && fd > 130) {
-        const fwdX = -Math.sin(this.camYaw);
-        const fwdZ = -Math.cos(this.camYaw);
-        const dot = ((f.x - this.playerX) * fwdX + (f.z - this.playerZ) * fwdZ) / (fd || 1);
-        if (dot < -0.38) visible = false;
-      }
-      f.group.visible = visible;
-    }
-    for (const v of this.vehicles) {
-      const vd = distance2D(this.playerX, this.playerZ, v.state.x, v.state.z);
-      v.group.visible = v === this.currentVehicle || vd < 165 * this.drawRangeScale() + 25;
-      const vShadow = vd < 55;
-      if (v.group.userData.shadowOn !== vShadow) {
-        v.group.userData.shadowOn = vShadow;
-        v.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = vShadow && !this.isSoftwareGl; });
-      }
-    }
-    for (const node of this.npcs) {
-      const nd = distance2D(this.playerX, this.playerZ, node.state.x, node.state.z);
-      node.rig.group.visible = !node.state.inVehicleId && nd < 78 * this.drawRangeScale() + 14;
-      // Meio/longe: sem membros animados nem sombra (so tronco/cabeca)
-      const detail = nd < 45;
-      if (node.rig.group.userData.detail !== detail) {
-        node.rig.group.userData.detail = detail;
-        // Armado mantém os DOIS braços (arma longa é nas duas mãos)
-        const armed = Boolean(node.gangGroup) || node.state.role === 'policial';
-        node.rig.leftArm.visible = detail || armed;
-        node.rig.rightArm.visible = detail || armed;
-        node.rig.leftLeg.visible = true;
-        node.rig.rightLeg.visible = true;
-        node.rig.torso.castShadow = nd < 40 && !this.isSoftwareGl;
-      }
-    }
+    this.updateActorLod();
     // Sombra acompanha o jogador (não fica presa na Vila Brasil)
     if (this.sunLight) {
       const sx = Math.round(this.playerX / 8) * 8;
@@ -2780,14 +2941,16 @@ export class GameEngine {
       // OTIMIZAÇÃO: prédio estático fundido (era ~50 meshes por prédio)
       mergeVertexColorGroup(built.group);
       mergeStaticGroup(built.group);
+      const lodScale = Math.max(0.7, Math.min(1.75,
+        Math.max(loc.width, loc.depth, loc.height) / 21));
       this.registerLod(loc.id, loc.x, loc.z, built.group,
-        makeBuildingLow(loc), makeBuildingBillboard(loc));
+        makeBuildingLow(loc), makeBuildingBillboard(loc), lodScale, 'predio');
     }
     this.buildRegionPadsAndSigns(maxAniso);
     this.buildMundoCearense(maxAniso);
     const favelaGroup = this.buildFavela(maxAniso);
     this.registerLod('morro_esperanca', 190, -35, favelaGroup,
-      makeFavelaLow(), makeFavelaBillboard());
+      makeFavelaLow(), makeFavelaBillboard(), 1.55, 'favela');
     this.buildMiniFavelas(maxAniso);
     this.updateWorldStreaming(true);
 
@@ -2795,7 +2958,8 @@ export class GameEngine {
     // Mirante Cristo / Serra Landmark on North Hill (visible from spawn!)
     const mirante = createMiranteLandmark();
     mirante.position.set(0, groundHeightAt(0, -135) - 0.5, -135);
-    this.scene.add(mirante);
+    this.registerLod('mirante', 0, -135, mirante,
+      makeMiranteLow(0, -135), makeLodEmpty(), 1.2, 'prop');
 
     // Palm Trees (Instanced-style grouped placement along avenues & coast)
     const palmSpots: [number, number][] = [
@@ -2818,12 +2982,16 @@ export class GameEngine {
       [55, 98],
       [-55, 98],
     ];
-    for (const [px, pz] of palmSpots) {
+    palmSpots.forEach(([px, pz], i) => {
       const palm = createPalmTreeGroup();
       palm.position.set(px, groundHeightAt(px, pz), pz);
       palm.scale.setScalar(0.9 + ((Math.abs(px + pz) % 5) * 0.06));
-      this.scene.add(palm);
-    }
+      // Meio: coqueiro impostor 2D cruzado; longe: some na névoa
+      const mid = new THREE.Mesh(vegImpostorGeometry(), vegImpostorMaterial('palm'));
+      mid.position.set(px, groundHeightAt(px, pz), pz);
+      mid.scale.set(7, 9.5, 7);
+      this.registerLod(`palmeira_${i}`, px, pz, palm, mid, makeLodEmpty(), 0.8, 'vegetacao');
+    });
 
     // Mission & GPS Waypoint Beacons
     this.missionBeacon = this.createWaypointBeacon('#facc15');
@@ -2991,7 +3159,7 @@ export class GameEngine {
         }));
       bb.position.set(f.x, f.baseY + 6.5, f.z);
       far.add(bb);
-      this.registerLod(f.id, f.x, f.z + 8, g, mid, far);
+      this.registerLod(f.id, f.x, f.z + 8, g, mid, far, 1.3, 'favela');
     }
   }
 
@@ -3643,7 +3811,7 @@ export class GameEngine {
     }
     mergeStaticGroup(g);
     this.scene.add(g);
-    this.farGroups.push({ group: g, x: 0, z: 0, range: 520 });
+    this.registerLod('props_rua', 0, 0, g, makeStreetPropsLow(), makeLodEmpty(), 1.35, 'prop');
   }
 
   /**
@@ -3937,7 +4105,7 @@ export class GameEngine {
     }
     this.scene.add(g);
     mergeStaticGroup(g);
-    this.farGroups.push({ group: g, x: 1960, z: 1700, range: 900 });
+    this.registerLod('praia_orla', 1955, 1700, g, makeBeachLow(), makeBeachBillboard(), 1.9, 'praia');
   }
 
   private buildHouseSigns(maxAniso: number): void {
@@ -7639,6 +7807,7 @@ export class GameEngine {
     this.scene.add(rig.group);
     const node: NpcRenderNode = { state, rig, wanderTimer: 0, jobTag: tag, jobTimer: 0 };
     this.npcs.push(node);
+    this.attachActorLod();
     return node;
   }
 
@@ -8634,16 +8803,17 @@ export class GameEngine {
           } else if (this.qualityTier > 0 && this.fpsAvg < 26) {
             this.qualityTier -= 1;
             this.qualityCooldown = 10;
-            this.applyQualityTier();
+            this.applyQualityTier(false);
           } else if (this.qualityTier < capTier && this.fpsAvg > 58) {
             this.qualityTier += 1;
             this.qualityCooldown = 15;
-            this.applyQualityTier();
+            this.applyQualityTier(false);
           } else {
             this.qualityCooldown = 2.5;
           }
         }
       }
+      this.syncLodObjects();
       this.renderer.render(this.scene, this.camera);
 
       if (this.isSoftwareGl) {

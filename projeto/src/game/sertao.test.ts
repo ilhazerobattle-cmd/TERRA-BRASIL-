@@ -7,7 +7,7 @@ import { SERTAO_ROCKS, SERTAO_TAIPA, collidersNear, vegetationSpots, waterAt } f
 import { VERSION_MARK } from './worldData';
 
 test('marca v3.1 sertao-de-verdade', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil sertao-de-verdade · 18/12');
+  assert.equal(VERSION_MARK, 'terra-brasil lod-3-niveis · 18/12');
 });
 
 test('sertão é caatinga com transição gradual', () => {

@@ -18,7 +18,7 @@ import { PARKED_VEHICLES, VERSION_MARK, WORLD_LOCATIONS } from './worldData';
 import { doorwayFor, isOnAsphalt } from './worldLogic';
 
 test('marca v3.0 estudante-seja', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil sertao-de-verdade · 18/12');
+  assert.equal(VERSION_MARK, 'terra-brasil lod-3-niveis · 18/12');
 });
 
 test('protagonista é estudante do SEJA e nasce perto de casa/escola', () => {

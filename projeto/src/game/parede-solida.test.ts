@@ -5,7 +5,7 @@ import { bulletBlocked } from './physics';
 import { WORLD_LOCATIONS, VERSION_MARK } from './worldData';
 
 test('marca v3.0 estudante-seja (auditorias parede-solida seguem)', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil sertao-de-verdade · 18/12');
+  assert.equal(VERSION_MARK, 'terra-brasil lod-3-niveis · 18/12');
 });
 
 test('aeroporto: torre solida, patio/heliponto abertos (video v2.8)', () => {
