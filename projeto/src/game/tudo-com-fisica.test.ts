@@ -7,7 +7,7 @@ import {
 import { MINI_FAVELAS, MINI_FAVELA_HOUSES, WORLD_LOCATIONS, VERSION_MARK } from './worldData';
 
 test('marca v2.9 parede-solida', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil parede-solida · 17/12');
+  assert.equal(VERSION_MARK, 'terra-brasil estudante-seja · 18/12');
 });
 
 test('altura unica = topo desenhado (carro/pe nao afunda)', () => {

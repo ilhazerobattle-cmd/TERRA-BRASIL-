@@ -4,8 +4,8 @@ import { groundHeightAt, resolveBuildingCollisions, doorwayFor } from './worldLo
 import { bulletBlocked } from './physics';
 import { WORLD_LOCATIONS, VERSION_MARK } from './worldData';
 
-test('marca v2.9 parede-solida', () => {
-  assert.equal(VERSION_MARK, 'terra-brasil parede-solida · 17/12');
+test('marca v3.0 estudante-seja (auditorias parede-solida seguem)', () => {
+  assert.equal(VERSION_MARK, 'terra-brasil estudante-seja · 18/12');
 });
 
 test('aeroporto: torre solida, patio/heliponto abertos (video v2.8)', () => {

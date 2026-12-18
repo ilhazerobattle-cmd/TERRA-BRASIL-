@@ -7,7 +7,7 @@ import {
   WorldLocation,
 } from './types';
 
-export const VERSION_MARK = 'terra-brasil parede-solida · 17/12';
+export const VERSION_MARK = 'terra-brasil estudante-seja · 18/12';
 
 export const WORLD_HALF_EXTENT = 3000; // mundo 6.000 x 6.000 m
 export const ROAD_COORDS = [-60, 0, 60] as const;
@@ -70,6 +70,13 @@ export const PARKED_VEHICLES: ParkedVehicleSpec[] = [
   { id: 'veh_suv_serra', kind: 'carro_suv', name: 'SUV Serra Verde', x: -1711.2, z: 1600.5, yaw: -Math.PI / 2, color: '#5c7a52', spot: 'serra' },
   { id: 'veh_sedan_esperanca', kind: 'carro_gol', name: 'Sedã Vila Esperança', x: 908.8, z: -17.5, yaw: -Math.PI / 2, color: '#7a6d8c', spot: 'esperanca' },
   { id: 'veh_pickup_cruzeiro', kind: 'picape', name: 'Picape Alto do Cruzeiro', x: 38.8, z: -969.5, yaw: -Math.PI / 2, color: '#b45309', spot: 'cruzeiro' },
+  // Bicicletas pedaláveis (v3.0): casa do Cauã, escola, feira, rodoviária, praia e sertão
+  { id: 'veh_bike_caua', kind: 'bicicleta', name: 'Bicicleta do Cauã', x: 48, z: -35.5, yaw: Math.PI / 2, color: '#b91c1c', spot: 'bicicletario' },
+  { id: 'veh_bike_escola', kind: 'bicicleta', name: 'Bicicleta da Escola', x: 18, z: -38.6, yaw: Math.PI / 2, color: '#1d4ed8', spot: 'bicicletario' },
+  { id: 'veh_bike_feira', kind: 'bicicleta', name: 'Bicicleta da Feira', x: -50, z: -66.7, yaw: 0, color: '#16a34a', spot: 'bicicletario' },
+  { id: 'veh_bike_rodoviaria', kind: 'bicicleta', name: 'Bicicleta da Rodoviária', x: 13.5, z: 86, yaw: Math.PI, color: '#d97706', spot: 'bicicletario' },
+  { id: 'veh_bike_praia', kind: 'bicicleta', name: 'Bicicleta da Beira-Mar', x: 1908, z: 1700, yaw: Math.PI / 2, color: '#0891b2', spot: 'bicicletario' },
+  { id: 'veh_bike_sertao', kind: 'bicicleta', name: 'Bicicleta do Sertão', x: -1736, z: -1644, yaw: -Math.PI / 2, color: '#92400e', spot: 'bicicletario' },
   // Aeroporto e água (pátio próprio)
   { id: 'veh_heli_1', kind: 'helicoptero', name: 'Helicóptero Águia BR (jeremy)', x: 86, z: -28, yaw: -Math.PI / 2, color: '#55688a', spot: 'pista' },
   { id: 'veh_plane_1', kind: 'aviao', name: 'Jato Vila Brasil (jeremy)', x: 88, z: -56, yaw: Math.PI, color: '#f8fafc', spot: 'pista' },
@@ -112,8 +119,8 @@ export const DEFAULT_PROFILE: PlayerProfile = {
   totalEarned: 0,
   totalSpent: 0,
   jobs: {},
-  ownedHouses: [],
-  spawnHouseId: null,
+  ownedHouses: ['casa_caua'],
+  spawnHouseId: 'casa_caua',
   garageVehicle: null,
   weapons: ['pistola'],
   currentWeapon: 'pistola',
@@ -753,10 +760,10 @@ export const WORLD_LOCATIONS: WorldLocation[] = [
   },
   {
     id: 'escola',
-    name: 'Escola Municipal Vila Brasil',
-    shortName: 'Escola',
+    name: 'Escola Municipal Lagoa do Mato — SEJA',
+    shortName: 'Escola SEJA',
     category: 'trabalho',
-    description: 'Escola pública do bairro: aulas, merenda e van escolar.',
+    description: 'Escola do bairro Lagoa do Mato com turma do SEJA (jovens e adultos): salas, carteiras, quadro e a Professora Marta.',
     x: 24,
     z: -46,
     width: 18,
@@ -871,9 +878,11 @@ export const WORLD_LOCATIONS: WorldLocation[] = [
     robPayoutMax: 0,
     robStars: 0,
   },
+  // Casa do Cauã Bezerra (protagonista v3.0), ao lado da escola do SEJA
+  extraLoc({ id: 'casa_caua', name: 'Casa do Cauã Bezerra', shortName: 'Casa do Cauã', category: 'moradia', x: 46, z: -46, interactX: 46, interactZ: -38, width: 12, depth: 10, height: 5, primaryColor: '#fde68a', accentColor: '#b45309', description: 'Casa do Cauã, estudante do SEJA, no bairro Lagoa do Mato. A bicicleta fica encostada na frente.' }),
   extraLoc({ id: 'padaria', name: 'Padaria Pão Dourado', shortName: 'Padaria', category: 'loja', shopType: 'mercadinho', x: 82, z: 72, interactX: 70, interactZ: 72, primaryColor: '#fef3c7', accentColor: '#d97706', robbable: true, robPayoutMin: 300, robPayoutMax: 700, robStars: 1 }),
   extraLoc({ id: 'boteco', name: 'Boteco do Seu Zé', shortName: 'Boteco do Zé', category: 'loja', shopType: 'mercadinho', x: -82, z: 72, interactX: -70, interactZ: 72, primaryColor: '#dcfce7', accentColor: '#15803d', robbable: true, robPayoutMin: 250, robPayoutMax: 600, robStars: 1 }),
-  extraLoc({ id: 'feira', name: 'Feira Livre da Vila Brasil', shortName: 'Feira Livre', category: 'loja', shopType: 'mercadinho', x: -62, z: -72, interactX: -62, interactZ: -60, primaryColor: '#fef9c3', accentColor: '#ca8a04', robbable: true, robPayoutMin: 350, robPayoutMax: 800, robStars: 1 }),
+  extraLoc({ id: 'feira', name: 'Feira Livre do Sol', shortName: 'Feira do Sol', category: 'loja', shopType: 'mercadinho', x: -62, z: -72, interactX: -62, interactZ: -60, primaryColor: '#fef9c3', accentColor: '#ca8a04', robbable: true, robPayoutMin: 350, robPayoutMax: 800, robStars: 1 }),
   extraLoc({ id: 'quiosque', name: 'Quiosque do Açaí da Praia', shortName: 'Quiosque Açaí', category: 'loja', shopType: 'mercadinho', x: 62, z: 92, interactX: 62, interactZ: 82, primaryColor: '#f5d0fe', accentColor: '#a21caf', robbable: true, robPayoutMin: 200, robPayoutMax: 500, robStars: 1 }),
   extraLoc({ id: 'loja_armas', name: 'Casa das Armas do Capitão', shortName: 'Casa das Armas', category: 'loja', shopType: 'armas', x: 62, z: -72, interactX: 62, interactZ: -60, primaryColor: '#d6cfb8', accentColor: '#3f4a2e', robbable: true, robPayoutMin: 800, robPayoutMax: 1600, robStars: 2, description: 'Casa das Armas: espingarda, rifle, munição e colete. O Capitão atende atrás do balcão.' }),
   // Favela Morro da Esperança: bairro (GPS/minimapa) + vendinha e barbearia na base
@@ -893,7 +902,7 @@ export const WORLD_LOCATIONS: WorldLocation[] = [
   extraLoc({ id: 'predio_serra_azul', name: 'Edificio Serra Azul', shortName: 'Ed. Serra Azul', category: 'moradia', x: -88, z: -78, interactX: -88, interactZ: -66, width: 16, depth: 14, height: 24, primaryColor: '#d8dee2', accentColor: '#54677d', description: 'Predio residencial de varios andares.' }),
   extraLoc({ id: 'hotel_vila', name: 'Hotel Vila Brasil', shortName: 'Hotel Vila', category: 'trabalho', x: 82, z: 72, interactX: 82, interactZ: 60, width: 18, depth: 14, height: 18, primaryColor: '#e8e0cc', accentColor: '#7a4a2b', description: 'Hotel com recepcao e quartos pra viajante.' }),
   extraLoc({ id: 'supermercado', name: 'Supermercado Bom Preco', shortName: 'Supermercado', category: 'loja', shopType: 'mercadinho', x: -22, z: -72, interactX: -22, interactZ: -60, width: 20, depth: 14, height: 8, primaryColor: '#e2e8f0', accentColor: '#b91c1c', robbable: true, robPayoutMin: 600, robPayoutMax: 1200, robStars: 2, description: 'Supermercado grande com estacionamento.' }),
-  extraLoc({ id: 'rodoviaria', name: 'Rodoviaria de Vila Brasil', shortName: 'Rodoviaria', category: 'transporte', x: 24, z: 104, interactX: 24, interactZ: 92, width: 22, depth: 14, height: 9, primaryColor: '#d9d4c5', accentColor: '#1d4ed8', description: 'Terminal rodoviario com plataformas.' }),
+  extraLoc({ id: 'rodoviaria', name: 'Rodoviária Lagoa do Mato', shortName: 'Rodoviária', category: 'transporte', x: 24, z: 104, interactX: 24, interactZ: 92, width: 22, depth: 14, height: 9, primaryColor: '#d9d4c5', accentColor: '#1d4ed8', description: 'Terminal rodoviário: guichê, bancos de espera e ônibus pro sertão e pra praia.' }),
   extraLoc({ id: 'ginasio', name: 'Ginasio Poliesportivo', shortName: 'Ginasio', category: 'trabalho', x: -42, z: 104, interactX: -42, interactZ: 92, width: 22, depth: 16, height: 11, primaryColor: '#cfd8dc', accentColor: '#0f766e', description: 'Quadra coberta da cidade.' }),
   extraLoc({ id: 'galpao', name: 'Galpao de Distribuicao', shortName: 'Galpao', category: 'trabalho', x: 104, z: 42, interactX: 92, interactZ: 42, width: 20, depth: 16, height: 10, primaryColor: '#c9c2b4', accentColor: '#57534e', description: 'Deposito e distribuidora.' }),
   extraLoc({ id: 'prefeitura_praia', name: 'Prefeitura do Porto', shortName: 'Pref. do Porto', category: 'trabalho', x: 1720, z: 1580, interactX: 1732, interactZ: 1580, width: 16, depth: 14, height: 10, primaryColor: '#f5f0e1', accentColor: '#166534', description: 'Prefeitura do Porto das Palmeiras.' }),

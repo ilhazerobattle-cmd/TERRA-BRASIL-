@@ -1310,10 +1310,103 @@ function buildShopInterior(
         g.add(cone);
       }
       break;
-    case 'escola':
-      box(0, 1.85, -hd + 0.42, Math.min(hf * 1.4, 6.5), 1.5, 0.1, shopMat('#14532d', 0.15));
-      table(-2.4, 0.6); table(2.4, 0.6); table(-2.4, 2.6); table(2.4, 2.6);
+    case 'escola': {
+      // Escola SEJA (v3.0): quadro verde com a tarefa, fileiras de
+      // carteiras com cadeira, mesa da professora, bandeira e relógio.
+      const quadroTex = createSignTexture('SEJA · AULA DE HOJE: LEITURA E CONTA', '#14532d', '#f8fafc', anisotropy);
+      const quadro = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(hf * 1.5, 7), 1.6),
+        new THREE.MeshStandardMaterial({ map: quadroTex, emissive: '#ffffff', emissiveIntensity: 0.22, emissiveMap: quadroTex }));
+      quadro.position.set(0, 1.95, -hd + 0.48);
+      g.add(quadro);
+      box(0, 1.95, -hd + 0.4, Math.min(hf * 1.5, 7) + 0.25, 1.8, 0.09, shopMat('#6b4a2b', 0.1)); // moldura
+      // (o balcão genérico vira a mesa da Professora Marta, na frente do quadro)
+      // Carteiras em 3 fileiras x 3 (tampo + cadeira), corredor no meio
+      for (const cx of [-4.2, -1.5, 1.5, 4.2]) {
+        for (const cz of [-0.6, 1.3, 3.2]) {
+          if (Math.abs(cx) > hf - 1.4) continue;
+          box(cx, 0.74, cz, 0.95, 0.07, 0.62, shopMat('#c9a86a', 0.12)); // tampo
+          box(cx - 0.4, 0.37, cz, 0.07, 0.74, 0.55, shopMat('#475569'));
+          box(cx + 0.4, 0.37, cz, 0.07, 0.74, 0.55, shopMat('#475569'));
+          box(cx, 0.46, cz + 0.62, 0.55, 0.06, 0.5, shopMat('#2c5d8a', 0.12)); // assento
+          box(cx, 0.82, cz + 0.86, 0.55, 0.62, 0.06, shopMat('#2c5d8a', 0.12)); // encosto
+          box(cx + 0.18, 0.8, cz, 0.34, 0.045, 0.44, shopMat('#f8fafc', 0.3)); // caderno
+        }
+      }
+      // Bandeira no canto + relógio de parede + cartaz do SEJA
+      box(-hf + 0.8, 1.6, -hd + 0.9, 0.06, 3.2, 0.06, shopMat('#94a3b8'));
+      box(-hf + 1.45, 2.75, -hd + 0.9, 1.25, 0.85, 0.04, shopMat('#16a34a', 0.25));
+      box(-hf + 1.45, 2.75, -hd + 0.93, 0.62, 0.42, 0.04, shopMat('#facc15', 0.3));
+      const relogio = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.06, 18), shopMat('#f8fafc', 0.35));
+      relogio.rotation.x = Math.PI / 2;
+      relogio.position.set(hf - 1.1, 2.7, -hd + 0.45);
+      g.add(relogio);
+      const cartazTex = createSignTexture('SEJA — NUNCA É TARDE PRA ESTUDAR', '#b45309', '#ffffff', anisotropy);
+      const cartaz = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.7),
+        new THREE.MeshStandardMaterial({ map: cartazTex, emissive: '#ffffff', emissiveIntensity: 0.25, emissiveMap: cartazTex }));
+      cartaz.position.set(hf - 0.42, 2.0, 0.6);
+      cartaz.rotation.y = -Math.PI / 2;
+      g.add(cartaz);
       break;
+    }
+    case 'feira': {
+      // Feira Livre do Sol (v3.0): barracas listradas, caixas de fruta,
+      // banca do pastel e placa — dentro do galpão da feira.
+      const feiraTex = createSignTexture('FEIRA LIVRE DO SOL', '#b45309', '#ffffff', anisotropy);
+      const feiraSign = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 0.9),
+        new THREE.MeshStandardMaterial({ map: feiraTex, emissive: '#ffffff', emissiveIntensity: 0.3, emissiveMap: feiraTex }));
+      feiraSign.position.set(0, 2.75, -hd + 0.48);
+      g.add(feiraSign);
+      const cores = ['#b91c1c', '#16a34a', '#d97706', '#1d4ed8'];
+      const frutas = ['#f97316', '#84cc16', '#eab308', '#dc2626'];
+      for (let i = 0; i < 4; i++) {
+        const bx2 = -4.5 + i * 3;
+        if (Math.abs(bx2) > hf - 1.3) continue;
+        box(bx2, 0.55, -hd + 2.2, 2.5, 1.1, 1.1, shopMat('#8a6a42', 0.1)); // banca
+        for (let f = 0; f < 5; f++) {
+          const fruta = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), shopMat(frutas[(i + f) % 4], 0.2));
+          fruta.position.set(bx2 - 0.85 + f * 0.43, 1.24, -hd + 2.05 + (f % 2) * 0.3);
+          g.add(fruta);
+        }
+        // Toldo listrado (duas cores alternadas, topo separado = sem piscar)
+        for (let t = 0; t < 5; t++) {
+          box(bx2 - 1.15 + t * 0.58, 2.32, -hd + 2.2, 0.56, 0.07, 1.7,
+            shopMat(t % 2 ? '#f8fafc' : cores[i], 0.2));
+        }
+        box(bx2 - 1.2, 1.15, -hd + 1.55, 0.07, 2.3, 0.07, shopMat('#6b4a2b'));
+        box(bx2 + 1.2, 1.15, -hd + 1.55, 0.07, 2.3, 0.07, shopMat('#6b4a2b'));
+      }
+      // Caixas de fruta empilhadas no corredor
+      for (let i = 0; i < 6; i++) {
+        box(-3.6 + (i % 3) * 1.15, 0.3 + Math.floor(i / 3) * 0.58, 2.4, 1.0, 0.55, 0.8,
+          shopMat(i % 2 ? '#a8763e' : '#8a6a42', 0.1));
+      }
+      table(3.4, 2.4, '#b45309'); // banca do pastel / caldo de cana
+      break;
+    }
+    case 'rodoviaria': {
+      // Rodoviária (v3.0): guichê, bancos de espera, placa de
+      // plataformas e painel de horários.
+      const rodTex = createSignTexture('RODOVIÁRIA · PLATAFORMAS 1-4', '#1d4ed8', '#ffffff', anisotropy);
+      const rodSign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 0.95),
+        new THREE.MeshStandardMaterial({ map: rodTex, emissive: '#ffffff', emissiveIntensity: 0.3, emissiveMap: rodTex }));
+      rodSign.position.set(0, 2.85, -hd + 0.48);
+      g.add(rodSign);
+      const horTex = createSignTexture('SERTÃO 07:30 · PRAIA 08:15 · CAPITAL 09:00', '#111827', '#facc15', anisotropy);
+      const horarios = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 0.62),
+        new THREE.MeshStandardMaterial({ map: horTex, emissive: '#ffffff', emissiveIntensity: 0.35, emissiveMap: horTex }));
+      horarios.position.set(0, 1.95, -hd + 0.48);
+      g.add(horarios);
+      for (const bx2 of [-3.8, 0, 3.8]) {
+        if (Math.abs(bx2) > hf - 1.6) continue;
+        box(bx2, 0.5, 0.8, 3.0, 0.12, 0.62, shopMat('#2c5d8a', 0.12)); // banco de espera
+        box(bx2, 0.95, 1.12, 3.0, 0.7, 0.09, shopMat('#2c5d8a', 0.12));
+        box(bx2 - 1.3, 0.25, 0.8, 0.12, 0.5, 0.55, shopMat('#475569'));
+        box(bx2 + 1.3, 0.25, 0.8, 0.12, 0.5, 0.55, shopMat('#475569'));
+      }
+      box(sideX, 1.0, -hd + 2.4, 1.6, 2.0, 1.2, shopMat('#d97706', 0.12)); // guichê de passagem
+      box(sideX, 1.55, -hd + 1.78, 1.2, 0.7, 0.06, shopMat('#bae6fd', 0.45)); // vidro do guichê
+      break;
+    }
     case 'oficina':
       box(-sideX, 0.9, midZ, 0.9, 1.5, 3.2, shopMat('#dc2626', 0.1));
       for (let i = 0; i < 3; i++) {
@@ -2105,6 +2198,8 @@ export function createVehicleMesh(kind: VehicleKind, color: string, variant?: st
   propeller?: THREE.Object3D;
   sirenLeft?: THREE.Mesh;
   sirenRight?: THREE.Mesh;
+  /** Pedivela da bicicleta (gira com a pedalada do jogador). */
+  pedals?: THREE.Object3D;
 } {
   const group = new THREE.Group();
   const wheels: THREE.Object3D[] = [];
@@ -2405,6 +2500,112 @@ export function createVehicleMesh(kind: VehicleKind, color: string, variant?: st
     mergeStaticGroup(group);
     group.add(createContactShadowDisc(1.15));
     return { group, wheels };
+  }
+
+  if (kind === 'bicicleta') {
+    // BICICLETA pedalável (v3.0, original): quadro de barra circular
+    // brasileira, rodas com raios, pedivela que gira, selim, guidão,
+    // garupa e cestinho. Frente = +Z, rodas nomeadas pra girar.
+    const frameMat = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.45 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#1c1e22', roughness: 0.8 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: '#c8ccd2', metalness: 0.85, roughness: 0.3 });
+    const tube = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, r = 0.028, m: THREE.Material = frameMat) => {
+      const a = new THREE.Vector3(x1, y1, z1);
+      const b = new THREE.Vector3(x2, y2, z2);
+      const len = a.distanceTo(b);
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 7), m);
+      mesh.position.copy(a).lerp(b, 0.5);
+      mesh.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
+      group.add(mesh);
+      return mesh;
+    };
+    // Rodas: aro + pneu + raios (grupo gira no eixo X)
+    const makeWheel = (z: number, name: string) => {
+      const w = new THREE.Group();
+      w.name = name;
+      w.position.set(0, 0.34, z);
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.325, 0.032, 8, 22), darkMat);
+      tire.rotation.y = Math.PI / 2;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.014, 6, 22), chromeMat);
+      rim.rotation.y = Math.PI / 2;
+      w.add(tire, rim);
+      for (let i = 0; i < 6; i++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.58, 0.012), chromeMat);
+        spoke.rotation.x = (i / 6) * Math.PI;
+        w.add(spoke);
+      }
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.09, 8), chromeMat);
+      hub.rotation.z = Math.PI / 2;
+      w.add(hub);
+      w.userData.keep = true;
+      wheels.push(w);
+      group.add(w);
+      return w;
+    };
+    makeWheel(0.56, 'front_wheel');
+    makeWheel(-0.56, 'rear_wheel');
+    // Quadro: tubo superior, diagonal, selim, garfo e traseira
+    tube(0, 0.9, -0.26, 0, 0.98, 0.42); // tubo superior
+    tube(0, 0.34, -0.02, 0, 0.94, 0.44); // tubo diagonal
+    tube(0, 0.34, -0.02, 0, 0.92, -0.27); // tubo do selim
+    tube(0, 0.98, 0.42, 0, 0.34, 0.56, 0.024, chromeMat); // garfo
+    for (const sx of [-0.045, 0.045]) {
+      tube(sx, 0.88, -0.27, sx, 0.34, -0.56, 0.018);
+      tube(sx, 0.34, -0.02, sx, 0.34, -0.56, 0.018);
+    }
+    // Selim + canote, guidão curvo brasileiro + manoplas
+    tube(0, 0.9, -0.27, 0, 0.99, -0.29, 0.022, chromeMat);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.3), darkMat);
+    seat.position.set(0, 1.02, -0.3);
+    group.add(seat);
+    tube(0, 0.96, 0.43, 0, 1.08, 0.4, 0.022, chromeMat);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.56, 7), chromeMat);
+    handle.rotation.z = Math.PI / 2;
+    handle.position.set(0, 1.1, 0.39);
+    group.add(handle);
+    for (const sx of [-0.26, 0.26]) {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.12, 8), darkMat);
+      grip.rotation.z = Math.PI / 2;
+      grip.position.set(sx, 1.1, 0.39);
+      group.add(grip);
+    }
+    // Pedivela: coroa + braços + pedais (gira com a perna do jogador)
+    const pedals = new THREE.Group();
+    pedals.name = 'pedivela';
+    pedals.position.set(0, 0.34, -0.02);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.025, 16), chromeMat);
+    crown.rotation.z = Math.PI / 2;
+    crown.position.x = 0.045;
+    pedals.add(crown);
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.34, 0.045), chromeMat);
+      arm.position.set(side * 0.09, side > 0 ? 0.1 : -0.1, 0);
+      arm.rotation.x = side > 0 ? 0.5 : 0.5 + Math.PI;
+      const pedal = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.035, 0.16), darkMat);
+      pedal.position.set(side * 0.13, side > 0 ? 0.17 : -0.17, side > 0 ? -0.085 : 0.085);
+      pedals.add(arm, pedal);
+    }
+    pedals.userData.keep = true;
+    group.add(pedals);
+    // Corrente (linha fina coroa→roda traseira), garupa e cestinho
+    tube(0.05, 0.4, -0.05, 0.05, 0.38, -0.54, 0.011, darkMat);
+    tube(0.05, 0.28, -0.05, 0.05, 0.3, -0.54, 0.011, darkMat);
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.03, 0.42), chromeMat);
+    rack.position.set(0, 0.82, -0.58);
+    group.add(rack);
+    const basket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.26, 0.28),
+      new THREE.MeshStandardMaterial({ color: '#a8763e', roughness: 0.9 }));
+    basket.position.set(0, 0.88, 0.62);
+    group.add(basket);
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6),
+      new THREE.MeshStandardMaterial({ color: '#d9a441', metalness: 0.8, roughness: 0.3 }));
+    bell.position.set(0.14, 1.14, 0.39);
+    group.add(bell);
+    mergeStaticGroup(group);
+    group.add(createContactShadowDisc(0.75));
+    return { group, wheels, pedals };
   }
 
   // Ground Vehicles (Gol, Uno, Esportivo, Policia, SAMU)
@@ -3417,6 +3618,27 @@ export function poseMotoRider(rig: CharacterRig, garupa = false): void {
     solveArmIk(rig.leftArm, rig.leftForeArm, -1, new THREE.Vector3(-0.32, 1.14, 0.6));
     solveArmIk(rig.rightArm, rig.rightForeArm, 1, new THREE.Vector3(0.32, 1.14, 0.6));
   }
+}
+
+
+/**
+ * Pose de PEDALAR (v3.0): jogador visível no selim, mãos no guidão
+ * e pernas girando no ritmo do pedivela (fase = ângulo do pedal).
+ * O grupo do rig é posicionado pela engine sobre a bicicleta.
+ */
+export function posePedalar(rig: CharacterRig, pedalPhase: number, standing = false): void {
+  rig.weaponMesh.visible = false;
+  rig.muzzleFlash.visible = false;
+  rig.bodyGroup.position.y = standing ? -0.3 : -0.42; // pelve no selim (~1,0 m)
+  rig.bodyGroup.rotation.set(standing ? 0.22 : 0.14, 0, Math.sin(pedalPhase) * 0.045);
+  // Mãos nas manoplas (local do corpo: guidão à frente e abaixo do ombro;
+  // a engine põe o grupo a +0,50 m do chão e -0,05 m do centro da bike)
+  solveArmIk(rig.leftArm, rig.leftForeArm, -1, new THREE.Vector3(-0.27, 1.02, 0.44));
+  solveArmIk(rig.rightArm, rig.rightForeArm, 1, new THREE.Vector3(0.27, 1.02, 0.44));
+  // Pernas acompanhando o pedal: coxa sobe/desce em oposição
+  const swing = 0.55;
+  rig.leftLeg.rotation.set(-0.95 + Math.sin(pedalPhase) * swing, 0, 0.14);
+  rig.rightLeg.rotation.set(-0.95 + Math.sin(pedalPhase + Math.PI) * swing, 0, -0.14);
 }
 
 export function createCharacterMesh(

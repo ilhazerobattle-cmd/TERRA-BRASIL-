@@ -61,6 +61,7 @@ import {
   mergeVertexColorGroup,
   poseWeaponGrip,
   poseMotoRider,
+  posePedalar,
   auditWeaponGrip,
   setRigWeapon,
   setFacadeNight,
@@ -107,6 +108,17 @@ import {
   WORLD_HALF_EXTENT,
   WORLD_LOCATIONS,
 } from './worldData';
+import {
+  BAIRROS_CEARA,
+  MISSOES_HISTORIA,
+  POLICIAIS_NOVOS,
+  PROTAGONISTA,
+  aplicarEscolha,
+  bairroAt,
+  bikePedalCadence,
+  bikeStepSpeed,
+  proximaMissaoHistoria,
+} from './historia';
 import {
   JobDef,
   applyJobCompletion,
@@ -219,6 +231,7 @@ interface VehicleRenderNode {
   damageSmoke?: THREE.Points;
   damageLevel?: number;
   flatTire?: boolean;
+  pedals?: THREE.Object3D;
   doorPivot?: THREE.Group;
   doorOpenTimer?: number;
   spinVel?: number;
@@ -264,6 +277,15 @@ interface NpcRenderNode {
   deadTimer?: number;
   homeHp?: number;
   arrestControlled?: boolean;
+  /** Rotina viva (v3.0): índice do ponto, espera e porta que abre pra ele. */
+  routineIdx?: number;
+  routineWait?: number;
+  routineDoorId?: string;
+  /** Rota da rotina: [x, z, esperaSeg, portaId?, açãoNaEspera?] */
+  routine?: [number, number, number, string?, string?][];
+  routineStuck?: number;
+  routineLastX?: number;
+  routineLastZ?: number;
 }
 
 interface ActiveJobState {
@@ -431,11 +453,12 @@ export class GameEngine {
   private shadowTimer = 0;
 
   // Player Physics
-  private playerX = 0;
+  private playerX = PROTAGONISTA.spawnX;
   private playerY = 0;
-  private playerZ = 8;
+  private playerZ = PROTAGONISTA.spawnZ;
   private playerVy = 0;
-  private playerYaw = Math.PI; // facing -Z toward city center & Mirante landmark
+  // Cauã nasce a pé na frente de casa (Lagoa do Mato), olhando pra escola
+  private playerYaw = Math.atan2(24 - PROTAGONISTA.spawnX, -40 - PROTAGONISTA.spawnZ);
   private playerGrounded = true;
   private walkDistance = 0;
   private stepSoundAccum = 0;
@@ -464,7 +487,7 @@ export class GameEngine {
 
   // Camera Rig: visão fixa atrás do personagem/veículo, movida pelo jogador
   // (arrastar dedo/mouse, analógico direito) e voltando suave pra trás ao andar.
-  private camYaw = 0; // atrás do personagem (playerYaw + PI)
+  private camYaw = Math.atan2(24 - PROTAGONISTA.spawnX, -40 - PROTAGONISTA.spawnZ) + Math.PI; // atrás do Cauã
   private camPitch = 0.28;
   private camPosCurrent = new THREE.Vector3(0, 12, 26);
   private camLookCurrent = new THREE.Vector3(0, 2, -10);
@@ -547,7 +570,9 @@ export class GameEngine {
   private farGroups: { group: THREE.Group; x: number; z: number; range: number }[] = [];
   private sunLight: THREE.DirectionalLight | null = null;
   private streamTimer = 0;
-  private currentRegion = 'Vila Brasil';
+  private currentRegion = 'Lagoa do Mato';
+  private pedalPhase = 0; // ângulo do pedivela da bicicleta
+  private introShown = false; // intro da história 1x por sessão
   private openDoorIds = new Set<string>();
 
   // Cinematic Cutscenes
@@ -689,10 +714,38 @@ export class GameEngine {
     this.buildTraffic();
     this.bindEvents();
 
-    // Start default first mission available if none completed
-    if (this.profile.completedMissions.length === 0) {
-      this.activeMission = MISSIONS[0];
-      this.activeMissionStepIndex = 0;
+    // História v3.0: restaura missão/etapa/escolha do save; sem save
+    // de história, começa na M1 'Aula ou baguncinha?' (save antigo abre
+    // igual, só ganha a história — nada é apagado).
+    {
+      const saved = this.profile.story;
+      const savedDef = saved
+        ? MISSOES_HISTORIA.find((m) => m.id === saved.missionId)
+        : undefined;
+      if (saved && savedDef && !this.profile.completedMissions.includes(savedDef.id)) {
+        this.activeMission = saved.choice
+          ? aplicarEscolha(savedDef, saved.choice)
+          : JSON.parse(JSON.stringify(savedDef)) as MissionDef;
+        this.activeMissionStepIndex = Math.max(
+          0, Math.min(saved.stepIndex, this.activeMission.steps.length - 1));
+      } else {
+        const next = proximaMissaoHistoria(this.profile.completedMissions);
+        if (next) {
+          this.activeMission = JSON.parse(JSON.stringify(next)) as MissionDef;
+          this.activeMissionStepIndex = 0;
+          this.profile.story = { missionId: next.id, stepIndex: 0, choice: null };
+        } else {
+          // História completa: segue pras missões antigas (nunca sem missão)
+          this.activeMission =
+            MISSIONS.find((m) => !this.profile.completedMissions.includes(m.id)) ??
+            MISSIONS[0];
+          this.activeMissionStepIndex = 0;
+        }
+      }
+      const step0 = this.activeMission?.steps[this.activeMissionStepIndex];
+      if (this.activeMission && step0) {
+        this.gpsTarget = { name: this.activeMission.title, x: step0.targetX, z: step0.targetZ };
+      }
     }
 
     // Nasce na casa comprada (dormir salva o spawn)
@@ -752,6 +805,48 @@ export class GameEngine {
           this.hurtPlayer(v, 'Você morreu no teste de dano', this.playerX + 4, this.playerZ);
         },
         enterVehicle: () => this.toggleVehicle(),
+        interact: () => this.triggerInteract(),
+        chooseStory: (id: string) => this.chooseStory(id),
+        selectMission: (id: string) => this.selectMission(id),
+        start: () => this.startGame(),
+        // Auditoria v3.0: história, bicicleta, rotina e polícia nova
+        auditV30: () => ({
+          mark: VERSION_MARK,
+          protagonist: PROTAGONISTA.nome,
+          bairro: bairroAt(this.playerX, this.playerZ)?.nome ?? null,
+          mission: this.activeMission ? {
+            id: this.activeMission.id, title: this.activeMission.title,
+            stepIndex: this.activeMissionStepIndex,
+            step: this.activeMission.steps[this.activeMissionStepIndex] ?? null,
+            reward: this.activeMission.rewardCash,
+            rewardRespect: this.activeMission.rewardRespect ?? null,
+          } : null,
+          story: this.profile.story ?? null,
+          respect: this.profile.respect ?? 0,
+          cash: Math.round(this.profile.cash),
+          completed: [...this.profile.completedMissions],
+          playerVisible: this.playerRig.group.visible,
+          action: this.playerActionState,
+          pedalPhase: Math.round(this.pedalPhase * 100) / 100,
+          vehicle: this.currentVehicle ? {
+            kind: this.currentVehicle.state.kind,
+            speed: Math.round(this.currentVehicle.state.speed * 100) / 100,
+            x: Math.round(this.currentVehicle.state.x * 10) / 10,
+            z: Math.round(this.currentVehicle.state.z * 10) / 10,
+          } : null,
+          bikes: this.vehicles.filter((v) => v.state.kind === 'bicicleta')
+            .map((v) => ({ id: v.state.id, x: Math.round(v.state.x), z: Math.round(v.state.z) })),
+          rotina: this.npcs.filter((n) => n.mode === 'rotina').map((n) => ({
+            name: n.state.name,
+            x: Math.round(n.state.x * 10) / 10, z: Math.round(n.state.z * 10) / 10,
+            idx: n.routineIdx ?? 0, wait: Math.round((n.routineWait ?? 0) * 10) / 10,
+            door: n.routineDoorId ?? null, action: n.state.actionState,
+            inside: WORLD_LOCATIONS.find((l) => isInsideLocation(l, n.state.x, n.state.z))?.id ?? null,
+          })),
+          policia: this.npcs.filter((n) => n.state.role === 'policial')
+            .map((n) => n.state.name),
+          drawCalls: this.renderer.info.render.calls,
+        }),
         jump: () => this.triggerJump(),
         ascend: (v: number) => this.setVirtualAscend(v),
         throttle: (v: number) => this.setVirtualThrottle(v),
@@ -1082,7 +1177,7 @@ export class GameEngine {
           weapon: this.profile.currentWeapon,
           mag: this.magAmmo,
           ownedHouses: this.profile.ownedHouses ?? [],
-          houseAction: this.houseActionInfo(),
+          houseAction: this.currentVehicle?.state.kind === 'bicicleta' ? null : this.houseActionInfo(),
       qualityMode: this.qualityMode,
           vehicleHealth: this.currentVehicle?.state.health ?? null,
           damageLevel: this.currentVehicle?.damageLevel ?? null,
@@ -1160,6 +1255,17 @@ export class GameEngine {
           ...(parsed.customization ?? {}),
         },
         jobs: { ...(parsed.jobs ?? {}) },
+        // v3.0: a casa do Cauã é do protagonista (save antigo ganha a
+        // casa sem perder nada); respeito/história saneados.
+        ownedHouses: Array.from(new Set([...(parsed.ownedHouses ?? []), 'casa_caua'])),
+        respect: Math.max(0, Math.floor(Number(parsed.respect ?? 0) || 0)),
+        story: parsed.story && MISSOES_HISTORIA.some((m) => m.id === parsed.story!.missionId)
+          ? {
+              missionId: parsed.story.missionId,
+              stepIndex: Math.max(0, Math.floor(Number(parsed.story.stepIndex) || 0)),
+              choice: parsed.story.choice ?? null,
+            }
+          : undefined,
       };
     } catch {
       return structuredClone(DEFAULT_PROFILE);
@@ -1681,9 +1787,274 @@ export class GameEngine {
     this.farGroups.push({ group: runway, x: 88, z: -42, range: 700 });
   }
 
+  /**
+   * MUNDO CEARENSE (v3.0): placas de BAIRRO (favela continua SEM
+   * placa), escola do SEJA por fora, barracas da feira, plataforma
+   * da rodoviária e o sertão de verdade — caatinga com xique-xique
+   * e mandacaru, casa de taipa, açude e cerca de madeira. Tudo
+   * fundido (mergeStaticGroup) e com culling por distância
+   * (farGroups) pro Moto G9; topos sempre separados (sem piscar).
+   */
+  private buildMundoCearense(maxAniso: number): void {
+    const mat = (c: string, r = 0.85) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+    const signMesh = (text: string, bg: string, fg: string, w: number, h: number) =>
+      new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.14),
+        new THREE.MeshStandardMaterial({ map: createSignTexture(text, bg, fg, maxAniso), roughness: 0.55 }));
+
+    // ---- Placas de bairro (entrada do bairro, viradas pra rua) ----
+    for (const b of BAIRROS_CEARA) {
+      const g = new THREE.Group();
+      const gy = groundHeightAt(b.placaX, b.placaZ);
+      for (const px of [-2.2, 2.2]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.6, 6), mat('#64748b', 0.5));
+        pole.position.set(px, 1.8, 0);
+        g.add(pole);
+      }
+      const board = signMesh(`BAIRRO ${b.nome.toUpperCase()}`, '#166534', '#ffffff', 6.4, 1.35);
+      board.position.y = 3.55;
+      g.add(board);
+      const sub = signMesh(b.descricao.split(':')[0], '#facc15', '#14532d', 5.2, 0.62);
+      sub.position.y = 2.55;
+      g.add(sub);
+      g.position.set(b.placaX, gy, b.placaZ);
+      g.rotation.y = b.placaRotY;
+      mergeStaticGroup(g);
+      this.scene.add(g);
+      this.farGroups.push({ group: g, x: b.placaX, z: b.placaZ, range: 460 });
+    }
+
+    // ---- Centro: escola SEJA por fora, feira e rodoviária ----
+    {
+      const g = new THREE.Group();
+      const box = (x: number, y: number, z: number, w: number, h: number, d: number, m: THREE.Material) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+        mesh.position.set(x, y, z);
+        g.add(mesh);
+        return mesh;
+      };
+      const cyl = (x: number, y: number, z: number, r: number, h: number, m: THREE.Material) => {
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 8), m);
+        mesh.position.set(x, y, z);
+        g.add(mesh);
+        return mesh;
+      };
+      // Placa da escola sobre a porta + bandeira + bicicletário
+      const escSign = signMesh('ESCOLA MUNICIPAL LAGOA DO MATO · SEJA', '#0284c7', '#ffffff', 11, 1.15);
+      escSign.position.set(24, 4.6, -39.72);
+      g.add(escSign);
+      cyl(14.5, 3.4, -37.5, 0.06, 6.8, mat('#94a3b8', 0.4));
+      box(15.7, 6.15, -37.5, 2.3, 1.45, 0.05, mat('#16a34a'));
+      box(15.7, 6.15, -37.44, 1.15, 0.72, 0.05, mat('#facc15'));
+      for (let i = 0; i < 5; i++) {
+        const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 6, 14, Math.PI), mat('#475569', 0.5));
+        hoop.position.set(16.5 + i * 1.1, 0.18, -36.2);
+        g.add(hoop);
+      }
+      // Muro baixo da escola com portão aberto (não fecha a porta)
+      box(17.5, 0.55, -37.8, 5, 1.1, 0.22, mat('#e7ddc8'));
+      box(30.5, 0.55, -37.8, 5, 1.1, 0.22, mat('#e7ddc8'));
+      // Barracas da Feira do Sol dos lados do galpão (fora da pista)
+      const cores = ['#b91c1c', '#16a34a', '#d97706', '#1d4ed8'];
+      [-76.5, -47.5].forEach((sx, side) => {
+        for (let i = 0; i < 3; i++) {
+          const sz = -80 + i * 7.5;
+          box(sx, 0.6, sz, 3.4, 1.2, 2.2, mat('#8a6a42'));
+          for (let t = 0; t < 6; t++) {
+            box(sx - 1.65 + t * 0.66, 2.55, sz, 0.64, 0.08, 3.0,
+              mat(t % 2 ? '#f8fafc' : cores[(side * 3 + i) % 4]));
+          }
+          for (const px of [-1.55, 1.55]) for (const pz of [-1.3, 1.3]) {
+            cyl(sx + px, 1.25, sz + pz, 0.05, 2.5, mat('#6b4a2b'));
+          }
+          for (let f = 0; f < 4; f++) {
+            const fruta = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6),
+              mat(['#f97316', '#84cc16', '#eab308', '#dc2626'][f]));
+            fruta.position.set(sx - 1.1 + f * 0.72, 1.42, sz + (f % 2 ? 0.45 : -0.45));
+            g.add(fruta);
+          }
+        }
+      });
+      const feiraSign = signMesh('FEIRA LIVRE DO SOL', '#b45309', '#ffffff', 9, 1.2);
+      feiraSign.position.set(-62, 4.4, -66.72);
+      g.add(feiraSign);
+      // Plataforma da rodoviária: cobertura, bancos e placa de horários
+      box(24, 0.1, 90.5, 20, 0.12, 5.5, mat('#9aa0a6')); // piso da plataforma (topo 0,16)
+      for (const px of [15.5, 20.5, 27.5, 32.5]) cyl(px, 1.7, 88.6, 0.09, 3.4, mat('#334155', 0.5));
+      box(24, 3.55, 90.2, 20.5, 0.16, 4.6, mat('#1d4ed8', 0.55));
+      box(24, 3.72, 90.2, 20.5, 0.18, 0.5, mat('#facc15', 0.55));
+      for (const bx of [18, 24, 30]) {
+        box(bx, 0.62, 91.4, 3.4, 0.12, 0.65, mat('#7a5230'));
+        box(bx, 1.05, 91.78, 3.4, 0.75, 0.09, mat('#7a5230'));
+      }
+      const rodSign = signMesh('RODOVIÁRIA LAGOA DO MATO', '#1d4ed8', '#ffffff', 11, 1.2);
+      rodSign.position.set(24, 4.9, 96.72);
+      rodSign.rotation.y = Math.PI;
+      g.add(rodSign);
+      mergeStaticGroup(g);
+      this.scene.add(g);
+      this.farGroups.push({ group: g, x: 0, z: 0, range: 540 });
+    }
+
+    // ---- Sertão do Açude: caatinga, taipa, açude e cerca ----
+    {
+      const g = new THREE.Group();
+      const box = (x: number, y: number, z: number, w: number, h: number, d: number, m: THREE.Material) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+        mesh.position.set(x, y, z);
+        g.add(mesh);
+        return mesh;
+      };
+      const cyl = (x: number, y: number, z: number, r1: number, r2: number, h: number, m: THREE.Material) => {
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, 8), m);
+        mesh.position.set(x, y, z);
+        g.add(mesh);
+        return mesh;
+      };
+      const verde = mat('#3f7a3a');
+      const verdeClaro = mat('#5c9450');
+      // Mandacaru: coluna alta com braços (símbolo do sertão)
+      const mandacaru = (x: number, z: number, h: number) => {
+        const gy = groundHeightAt(x, z);
+        cyl(x, gy + h / 2, z, 0.2, 0.26, h, verde);
+        for (const side of [-1, 1]) {
+          cyl(x + side * 0.42, gy + h * 0.62, z, 0.13, 0.15, h * 0.34, verde);
+          const cotovelo = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), verde);
+          cotovelo.position.set(x + side * 0.42, gy + h * 0.46, z);
+          g.add(cotovelo);
+          const bracoH = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.55, 7), verde);
+          bracoH.rotation.z = Math.PI / 2;
+          bracoH.position.set(x + side * 0.22, gy + h * 0.46, z);
+          g.add(bracoH);
+        }
+        const flor = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), mat('#f8fafc'));
+        flor.position.set(x, gy + h + 0.08, z);
+        g.add(flor);
+      };
+      // Xique-xique: moita de cactos redondos espinhosos
+      const xique = (x: number, z: number) => {
+        const gy = groundHeightAt(x, z);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const bola = new THREE.Mesh(new THREE.SphereGeometry(0.3 + (i % 3) * 0.09, 9, 7),
+            i % 2 ? verde : verdeClaro);
+          bola.position.set(x + Math.cos(a) * 0.42, gy + 0.3, z + Math.sin(a) * 0.42);
+          bola.scale.y = 1.25;
+          g.add(bola);
+        }
+      };
+      // Juazeiro seco: tronco retorcido com copa rala
+      const juazeiro = (x: number, z: number) => {
+        const gy = groundHeightAt(x, z);
+        cyl(x, gy + 1.5, z, 0.16, 0.3, 3, mat('#6b4a2b'));
+        for (let i = 0; i < 4; i++) {
+          const copa = new THREE.Mesh(new THREE.SphereGeometry(1.15 - i * 0.16, 8, 6), mat('#6d8a4a'));
+          copa.position.set(x + Math.sin(i * 1.7) * 0.9, gy + 3.3 + (i % 2) * 0.5, z + Math.cos(i * 1.7) * 0.9);
+          copa.scale.y = 0.62;
+          g.add(copa);
+        }
+      };
+      let seed = 18122026;
+      const rand = () => {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return seed / 0x7fffffff;
+      };
+      for (let i = 0; i < 46; i++) {
+        const x = -2020 + rand() * 420;
+        const z = -1960 + rand() * 520;
+        // Fora da rodovia (x=-1900, z=-1800) e de dentro da cidade
+        if (Math.abs(x + 1900) < 16 || Math.abs(z + 1800) < 16) continue;
+        if (Math.abs(x + 1820) < 118 && Math.abs(z + 1720) < 102) continue;
+        const tipo = rand();
+        if (tipo < 0.38) mandacaru(x, z, 2.6 + rand() * 1.8);
+        else if (tipo < 0.78) xique(x, z);
+        else juazeiro(x, z);
+      }
+      // Casas de taipa: parede de barro, telha de barro e alpendre
+      const taipa = (x: number, z: number, rotY: number) => {
+        const gy = groundHeightAt(x, z);
+        const casa = new THREE.Group();
+        const parede = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.9, 5), mat('#c9a876'));
+        parede.position.y = 1.45;
+        casa.add(parede);
+        // Varas da taipa aparecendo na parede
+        for (let i = 0; i < 7; i++) {
+          const vara = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.7, 0.06), mat('#8a6a42'));
+          vara.position.set(-2.7 + i * 0.9, 1.4, 2.53);
+          casa.add(vara);
+        }
+        const telhado = new THREE.Mesh(new THREE.ConeGeometry(4.9, 1.9, 4), mat('#a85a38'));
+        telhado.position.y = 3.85;
+        telhado.rotation.y = Math.PI / 4;
+        telhado.scale.set(1, 1, 0.82);
+        casa.add(telhado);
+        const porta = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.05, 0.08), mat('#6b4a2b'));
+        porta.position.set(-1.4, 1.03, 2.54);
+        casa.add(porta);
+        const janela = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.08), mat('#3a4a56'));
+        janela.position.set(1.5, 1.65, 2.54);
+        casa.add(janela);
+        for (const px of [-2.8, 0, 2.8]) {
+          const poste = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.3, 6), mat('#6b4a2b'));
+          poste.position.set(px, 1.15, 3.6);
+          casa.add(poste);
+        }
+        const alpendre = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.1, 1.7), mat('#b06a42'));
+        alpendre.position.set(0, 2.42, 3.25);
+        alpendre.rotation.x = 0.16;
+        casa.add(alpendre);
+        casa.position.set(x, gy, z);
+        casa.rotation.y = rotY;
+        g.add(casa);
+      };
+      taipa(-1952, -1648, Math.PI / 2);
+      taipa(-1952, -1772, Math.PI / 2);
+      taipa(-1748, -1908, Math.PI);
+      // Açude: espelho d'água com barranco de terra (topos separados)
+      {
+        const ax = -1975;
+        const az = -1545;
+        const gy = groundHeightAt(ax, az);
+        const barranco = new THREE.Mesh(new THREE.CylinderGeometry(30, 34, 1.6, 26), mat('#b08a58'));
+        barranco.position.set(ax, gy + 0.35, az);
+        barranco.scale.z = 0.72;
+        g.add(barranco);
+        const agua = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 0.22, 26),
+          new THREE.MeshStandardMaterial({ color: '#2e7d9b', roughness: 0.18, metalness: 0.1 }));
+        agua.position.set(ax, gy + 1.18, az);
+        agua.scale.z = 0.72;
+        g.add(agua);
+        const acudeSign = signMesh('AÇUDE DO SERTÃO', '#0369a1', '#ffffff', 6.4, 1.15);
+        acudeSign.position.set(ax + 33, gy + 2.6, az + 8);
+        acudeSign.rotation.y = Math.PI / 2;
+        g.add(acudeSign);
+        cyl(ax + 33, gy + 1.1, az + 5.6, 0.08, 0.08, 2.2, mat('#64748b', 0.5));
+        cyl(ax + 33, gy + 1.1, az + 10.4, 0.08, 0.08, 2.2, mat('#64748b', 0.5));
+      }
+      // Cerca de madeira do curral (mourões + varas, com porteira)
+      {
+        const fx = -1918;
+        for (let z = -1596; z >= -1788; z -= 6) {
+          if (z < -1684 && z > -1704) continue; // porteira aberta
+          const gy = groundHeightAt(fx, z);
+          cyl(fx, gy + 0.75, z, 0.09, 0.11, 1.5, mat('#7a5a38'));
+        }
+        for (const [z0, z1] of [[-1596, -1684], [-1704, -1788]] as const) {
+          for (const hy of [0.55, 1.05, 1.42]) {
+            const gy = groundHeightAt(fx, (z0 + z1) / 2);
+            box(fx, gy + hy, (z0 + z1) / 2, 0.09, 0.11, Math.abs(z1 - z0), mat('#8a6a42'));
+          }
+        }
+      }
+      mergeStaticGroup(g);
+      this.scene.add(g);
+      this.farGroups.push({ group: g, x: -1900, z: -1700, range: 680 });
+    }
+  }
+
   private updateRegionBanner(): void {
+    const bairro = bairroAt(this.playerX, this.playerZ);
     const r = regionAt(this.playerX, this.playerZ);
-    const name = r ? r.name : '';
+    const name = bairro ? bairro.nome : r ? r.name : '';
     if (name && name !== this.currentRegion) {
       this.currentRegion = name;
       this.showToast(`📍 ${name}`);
@@ -1772,7 +2143,18 @@ export class GameEngine {
     // LOD 3 níveis dos prédios/favela (perto/meio low poly/longe 2D)
     this.updateLod();
     for (const f of this.farGroups) {
-      f.group.visible = distance2D(this.playerX, this.playerZ, f.x, f.z) < f.range * this.drawRangeScale();
+      // Culling por distância + frustum grosseiro: grupo longe e atrás
+      // da câmera não desenha (pooling/culling pro Moto G9, sem pop
+      // perto: só corta além de 130 m e bem atrás da visão).
+      const fd = distance2D(this.playerX, this.playerZ, f.x, f.z);
+      let visible = fd < f.range * this.drawRangeScale();
+      if (visible && fd > 130) {
+        const fwdX = -Math.sin(this.camYaw);
+        const fwdZ = -Math.cos(this.camYaw);
+        const dot = ((f.x - this.playerX) * fwdX + (f.z - this.playerZ) * fwdZ) / (fd || 1);
+        if (dot < -0.38) visible = false;
+      }
+      f.group.visible = visible;
     }
     for (const v of this.vehicles) {
       const vd = distance2D(this.playerX, this.playerZ, v.state.x, v.state.z);
@@ -2271,6 +2653,7 @@ export class GameEngine {
         makeBuildingLow(loc), makeBuildingBillboard(loc));
     }
     this.buildRegionPadsAndSigns(maxAniso);
+    this.buildMundoCearense(maxAniso);
     const favelaGroup = this.buildFavela(maxAniso);
     this.registerLod('morro_esperanca', 190, -35, favelaGroup,
       makeFavelaLow(), makeFavelaBillboard());
@@ -4802,6 +5185,7 @@ export class GameEngine {
   }
 
   private spawnPlayer(): void {
+    this.playerY = groundHeightAt(this.playerX, this.playerZ);
     this.playerRig = createCharacterMesh(this.profile.customization, undefined, { playerStyle: true, weaponKind: this.profile.currentWeapon ?? 'pistola' });
     this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
     this.playerRig.group.rotation.y = this.playerYaw;
@@ -5050,6 +5434,7 @@ export class GameEngine {
       yaw?: number;
       lines?: string[];
       visitorKind?: 'liberado' | 'volta' | 'forca';
+      routine?: [number, number, number, string?, string?][];
     }[] = [
       { name: 'Zé do Mercadinho', role: 'comerciante', x: -12, z: 15, shirt: '#ea580c' },
       { name: 'Seu Jorge (Vale Gás)', role: 'comerciante', x: 12, z: 15, shirt: '#0284c7' },
@@ -5213,6 +5598,57 @@ export class GameEngine {
       );
     }
 
+
+    // IA VIVA (v3.0): rotina de verdade — entra/sai pela PORTA da
+    // escola/loja/casa, anda na calçada e espera no ponto de ônibus.
+    // A porta automática abre pro pedestre igual abre pro Cauã.
+    npcConfigs.push(
+      { name: 'Wesley do SEJA', role: 'cidadao', x: 12, z: -37.5, shirt: '#0ea5e9', mode: 'rotina',
+        lines: ['Também estudo no SEJA, Cauã. Bora pra aula?', 'Trabalho o dia todo e estudo à noite.'],
+        // Corredor entre shopping e escola (z=-38), porta em (24,-40)
+        routine: [
+          [24, -37.8, 0, 'escola'], [24, -43.5, 7, 'escola'],
+          [24, -37.8, 0, 'escola'], [12, -37.5, 0],
+          [11.5, -34, 9, undefined, 'celular'], [12, -37.5, 3],
+        ] },
+      { name: 'Dona Socorro da Feira', role: 'cidadao', x: -8.5, z: 15, shirt: '#db2777', mode: 'rotina',
+        lines: ['Vou pegar o pão e já volto pra feira.'],
+        routine: [
+          [-13, 20, 0], [-15.2, 22, 0, 'mercadinho'], [-19.3, 22, 6, 'mercadinho'],
+          [-15.2, 22, 0, 'mercadinho'], [-8.5, 30, 8, undefined, 'celular'],
+          [-8.5, 15, 3],
+        ] },
+      { name: 'Seu João Pedreiro', role: 'trabalhador', x: 42, z: -76, shirt: '#f97316', mode: 'rotina',
+        lines: ['Saindo pra obra, o ônibus já vem.'],
+        routine: [
+          [42, -70.5, 0, 'casa_joao_pedreiro'], [42, -66.7, 0],
+          [8.5, -66.7, 0], [8.5, -34, 10, undefined, 'celular'],
+          [8.5, -66.7, 0], [42, -66.7, 0],
+          [42, -70.5, 0, 'casa_joao_pedreiro'], [42, -76, 8, 'casa_joao_pedreiro'],
+        ] },
+      { name: 'Passageira Cleonice', role: 'cidadao', x: 24, z: 88, shirt: '#14b8a6', mode: 'rotina',
+        lines: ['Ônibus pro sertão sai já já.'],
+        routine: [
+          [24, 95.2, 0, 'rodoviaria'], [24, 100.5, 6, 'rodoviaria'],
+          [24, 95.2, 0, 'rodoviaria'], [18, 91.4, 9, undefined, 'sentado'],
+          [24, 88, 3],
+        ] },
+    );
+    // Polícia ampliada (v3.0): nomes brasileiros, postos no mapa
+    {
+      const postos: [number, number][] = [
+        [24, 86], [-54, -55], [8.5, 8.5], [1902, 1692], [-1796, -1696],
+      ];
+      POLICIAIS_NOVOS.forEach((nome, i) => {
+        npcConfigs.push({
+          name: nome, role: 'policial',
+          x: postos[i][0], z: postos[i][1],
+          shirt: '#1e293b', weaponKind: 'pistola',
+          lines: ['Polícia! Circulando, cidadão.', 'Documentos em dia, por favor.'],
+        });
+      });
+    }
+
     npcConfigs.forEach((cfg, i) => {
       const state: NPCEntityState = {
         id: `npc_${i}`,
@@ -5276,6 +5712,7 @@ export class GameEngine {
         gangReposition: 0, gangStrafe: i % 2 ? 1 : -1,
         gangDeadTimer: 0, gangWarnCd: 0,
         visitorPhase: 0, visitorTimer: 0, visitorKind: cfg.visitorKind,
+        routine: cfg.routine, routineIdx: 0, routineWait: 0,
       });
     });
   }
@@ -6070,6 +6507,17 @@ export class GameEngine {
       document.activeElement.blur();
     }
     this.emitHud();
+    // Intro da história (v3.0): quem é o Cauã e a decisão de hoje.
+    if (!this.introShown && proximaMissaoHistoria(this.profile.completedMissions)) {
+      this.introShown = true;
+      const m = this.activeMission;
+      this.startCutscene(
+        `🎓 ${PROTAGONISTA.nome} — estudante do SEJA`,
+        PROTAGONISTA.apelido,
+        `${PROTAGONISTA.intro} Missão: ${m?.title ?? 'Aula ou baguncinha?'}`,
+        this.playerX, this.playerZ, 6.5
+      );
+    }
   }
 
   public pauseGame(): void {
@@ -6126,11 +6574,57 @@ export class GameEngine {
     this.emitHud();
   }
 
+  /** Salva o progresso da história (missão/etapa/escolha) no perfil. */
+  private saveStoryProgress(choice?: string | null): void {
+    if (!this.activeMission || !MISSOES_HISTORIA.some((m) => m.id === this.activeMission!.id)) return;
+    this.profile.story = {
+      missionId: this.activeMission.id,
+      stepIndex: this.activeMissionStepIndex,
+      choice: choice !== undefined ? choice : (this.profile.story?.choice ?? null),
+    };
+    this.saveProfile();
+  }
+
+  /** Escolha da história (M1: 'aula' ou 'bagunca') — botões no HUD. */
+  public chooseStory(choiceId: string): void {
+    const m = this.activeMission;
+    if (!m?.branch) return;
+    const step = m.steps[this.activeMissionStepIndex];
+    if (!step || step.kind !== 'escolha') return;
+    if (distance2D(this.playerX, this.playerZ, step.targetX, step.targetZ) > step.radius + 2) return;
+    const option = m.branch.options.find((o) => o.id === choiceId);
+    if (!option) return;
+    this.activeMission = aplicarEscolha(m, choiceId);
+    // A etapa da escolha vira a primeira etapa do caminho escolhido
+    this.saveStoryProgress(choiceId);
+    const nextStep = this.activeMission.steps[this.activeMissionStepIndex];
+    if (nextStep) {
+      this.gpsTarget = { name: this.activeMission.title, x: nextStep.targetX, z: nextStep.targetZ };
+      this.gpsBeacon.visible = true;
+      this.gpsBeacon.position.set(nextStep.targetX, groundHeightAt(nextStep.targetX, nextStep.targetZ), nextStep.targetZ);
+    }
+    this.voiceSubtitle = {
+      speaker: choiceId === 'aula' ? 'Professora Marta (SEJA)' : PROTAGONISTA.nome,
+      text: choiceId === 'aula'
+        ? 'Isso aí, Cauã! Entra que a aula vai começar.'
+        : 'Hoje não, professora... baguncinha pela cidade!',
+    };
+    this.voiceTimer = 4.2;
+    this.showToast(`${option.label} — ${nextStep?.label ?? ''}`);
+    this.emitHud();
+  }
+
   public selectMission(missionId: string): void {
-    const m = MISSIONS.find((item) => item.id === missionId);
+    const m = [...MISSOES_HISTORIA, ...MISSIONS].find((item) => item.id === missionId);
     if (!m) return;
-    this.activeMission = m;
+    const isStory = MISSOES_HISTORIA.some((x) => x.id === m.id);
+    const savedChoice = isStory && this.profile.story?.missionId === m.id
+      ? this.profile.story.choice : null;
+    this.activeMission = savedChoice
+      ? aplicarEscolha(m, savedChoice)
+      : (JSON.parse(JSON.stringify(m)) as MissionDef);
     this.activeMissionStepIndex = 0;
+    if (isStory) this.saveStoryProgress(savedChoice);
     const step0 = m.steps[0];
     if (step0) {
       this.gpsTarget = { name: m.title, x: step0.targetX, z: step0.targetZ };
@@ -6422,8 +6916,12 @@ export class GameEngine {
         endZ,
       };
       this.playerActionState = 'sair_veiculo';
+      this.playerRig.bodyGroup.rotation.set(0, 0, 0);
+      this.playerRig.bodyGroup.position.y = 0;
       this.camYaw = this.playerYaw + Math.PI;
-      this.showToast(`Saiu de ${v.state.name}`);
+      this.showToast(v.state.kind === 'bicicleta'
+        ? `Largou a ${v.state.name} encostada`
+        : `Saiu de ${v.state.name}`);
       this.emitHud();
       return;
     }
@@ -6432,15 +6930,17 @@ export class GameEngine {
     if (!nearest) return;
 
     nearest.state.occupiedByPlayer = true;
-    audioEngine.playSample('porta', 0.7);
-    if (!['aviao', 'helicoptero'].includes(nearest.state.kind)) {
+    if (nearest.state.kind !== 'bicicleta') audioEngine.playSample('porta', 0.7);
+    if (!['aviao', 'helicoptero', 'bicicleta'].includes(nearest.state.kind)) {
       setTimeout(() => audioEngine.playSample('motor_ligando', 0.65), 350);
     }
     this.currentVehicle = nearest;
     this.isCrouching = false;
     this.isAiming = false;
     this.playerExitAnim = null;
-    this.playerRig.group.visible = false;
+    // Na bicicleta o Cauã fica VISÍVEL pedalando; nos outros, dentro
+    this.playerRig.group.visible = nearest.state.kind === 'bicicleta';
+    if (nearest.state.kind === 'bicicleta') this.playerActionState = 'pedalar';
 
     // Eject any police officer riding inside if player commandeers the car
     for (const n of this.npcs) {
@@ -6454,6 +6954,8 @@ export class GameEngine {
       this.showToast('🚁 Segura ⬆ SUBIR pra levantar reto · analógico voa · ⬇ pousa');
     } else if (nearest.state.kind === 'aviao') {
       this.showToast('✈️ Acelera na pista até decolar · ⬆ sobe · ⬇ desce');
+    } else if (nearest.state.kind === 'bicicleta') {
+      this.showToast('🚲 Pedala com o acelerador/joystick · correr = pedalar em pé · [F] larga a bicicleta');
     } else {
       this.showToast(
         radioState?.active
@@ -6466,7 +6968,7 @@ export class GameEngine {
     if (nearest.state.kind === 'policia') {
       this.addCrime(2, '🚔 Roubou a viatura!');
       audioEngine.playAlarm();
-    } else if (!['aviao', 'helicoptero', 'lancha'].includes(nearest.state.kind)) {
+    } else if (!['aviao', 'helicoptero', 'lancha', 'bicicleta'].includes(nearest.state.kind)) {
       const witness = this.npcs.some((n) => n.state.role === 'policial' &&
         distance2D(n.state.x, n.state.z, this.playerX, this.playerZ) < 26);
       if (witness) this.addCrime(2, '🚔 PM viu você roubar o carro!');
@@ -6500,11 +7002,16 @@ export class GameEngine {
         entry.loc.category === 'moradia' &&
         !(this.profile.ownedHouses ?? []).includes(entry.loc.id) &&
         !this.interiorLocation;
+      // Pedestre de rotina também abre a porta (entra/sai de verdade)
+      const npcNear = this.npcs.some((node) =>
+        node.mode === 'rotina' && node.routineDoorId === entry.loc.id &&
+        distance2D(node.state.x, node.state.z, d.doorX, d.doorZ) < 4.6);
       const near =
-        !houseLocked &&
+        npcNear ||
+        (!houseLocked &&
         !this.currentVehicle &&
         this.screen === 'playing' &&
-        distance2D(this.playerX, this.playerZ, d.doorX, d.doorZ) < 4.4;
+        distance2D(this.playerX, this.playerZ, d.doorX, d.doorZ) < 4.4);
       const target = near ? 1 : 0;
       entry.open = THREE.MathUtils.clamp(
         entry.open + Math.sign(target - entry.open) * dt * 2.6,
@@ -6600,6 +7107,8 @@ export class GameEngine {
 
   public triggerInteract(): void {
     if (this.isControlLocked() || (this.profile.prisonRemaining ?? 0) > 0) return;
+    // Etapa de missão que pede interação [E] (sala, feira, rodoviária…)
+    if (this.checkMissionProgress(undefined, false, true)) return;
     if (this.interiorLocation) {
       const d = doorwayFor(this.interiorLocation);
       const nearCounter =
@@ -6777,10 +7286,10 @@ export class GameEngine {
     return best;
   }
 
-  private checkMissionProgress(robbedLocId?: string, didRob = false): void {
-    if (!this.activeMission) return;
+  private checkMissionProgress(robbedLocId?: string, didRob = false, interacted = false): boolean {
+    if (!this.activeMission) return false;
     const step = this.activeMission.steps[this.activeMissionStepIndex];
-    if (!step) return;
+    if (!step) return false;
 
     const evalX = this.playerX;
     const evalZ = this.playerZ;
@@ -6790,6 +7299,11 @@ export class GameEngine {
 
     if (step.kind === 'goto' || step.kind === 'deliver') {
       if (d <= step.radius) complete = true;
+    } else if (step.kind === 'interagir') {
+      // Só completa apertando E/botão perto do alvo (não é só passar)
+      if (interacted && d <= step.radius) complete = true;
+    } else if (step.kind === 'escolha') {
+      complete = false; // decisão é pelos botões do HUD (chooseStory)
     } else if (step.kind === 'vehicle') {
       if (this.currentVehicle && this.currentVehicle.state.kind === step.requiredVehicleKind) {
         complete = true;
@@ -6818,8 +7332,10 @@ export class GameEngine {
         this.gpsBeacon.position.set(nextStep.targetX, groundHeightAt(nextStep.targetX, nextStep.targetZ), nextStep.targetZ);
         audioEngine.playCash();
         this.showToast(`Etapa concluída! Próxima: ${nextStep.label}`);
+        this.saveStoryProgress();
       } else {
-        this.profile.respect = (this.profile.respect ?? 0) + 1;
+        const respectGain = this.activeMission.rewardRespect ?? 1;
+        this.profile.respect = (this.profile.respect ?? 0) + respectGain;
         const completedTitle = this.activeMission.title;
         const reward = this.activeMission.rewardCash;
         this.profile.cash += reward;
@@ -6829,13 +7345,20 @@ export class GameEngine {
         }
         this.saveProfile();
         audioEngine.playMissionComplete();
-        this.showToast(`Missão Completa: ${completedTitle}! +R$ ${reward}`);
+        this.showToast(`Missão Completa: ${completedTitle}! +R$ ${reward} · ⭐+${respectGain} respeito`);
 
-        const nextMission =
+        // Encadeamento: história continua na próxima; depois, as antigas
+        const chained = this.activeMission.nextMissionId
+          ? MISSOES_HISTORIA.find((m) => m.id === this.activeMission!.nextMissionId &&
+              !this.profile.completedMissions.includes(m.id))
+          : undefined;
+        const nextMission = chained ??
+          proximaMissaoHistoria(this.profile.completedMissions) ??
           MISSIONS.find((m) => !this.profile.completedMissions.includes(m.id)) ??
           generateDynamicMission(++this.dynamicMissionSeed, WORLD_LOCATIONS);
-        this.activeMission = nextMission;
+        this.activeMission = JSON.parse(JSON.stringify(nextMission)) as MissionDef;
         this.activeMissionStepIndex = 0;
+        this.saveStoryProgress(null);
         const s0 = nextMission.steps[0];
         if (s0) {
           this.gpsTarget = { name: nextMission.title, x: s0.targetX, z: s0.targetZ };
@@ -6851,7 +7374,10 @@ export class GameEngine {
           4.5
         );
       }
+      this.emitHud();
+      return true;
     }
+    return false;
   }
 
   // ===================== TRABALHOS DO BRASIL =====================
@@ -8449,7 +8975,7 @@ export class GameEngine {
         };
         for (const v of this.vehicles) {
           if (['helicoptero', 'aviao', 'lancha'].includes(v.state.kind)) continue;
-          pushOut(v.state.x, v.state.z, v.state.y, v.state.kind === 'moto' ? 0.75 : 1.55);
+          pushOut(v.state.x, v.state.z, v.state.y, v.state.kind === 'moto' || v.state.kind === 'bicicleta' ? 0.75 : 1.55);
         }
         for (const car of this.trafficCars) {
           if (!car.active) continue;
@@ -8900,6 +9426,64 @@ export class GameEngine {
         v.pitch, airborne ? -pitchInput * 0.24 - 0.03 : noseUp, 5, dt);
       v.roll = THREE.MathUtils.damp(v.roll, airborne ? -steer * 0.38 : 0, 5, dt);
       if (node.propeller) node.propeller.rotation.z += (8 + v.speed * 1.2) * dt;
+    } else if (v.kind === 'bicicleta') {
+      // BICICLETA (v3.0): velocidade pelo ESFORÇO de pedalar.
+      // Acelerador/joystick pra frente pedala; soltar = embalo;
+      // correr (Shift/botão) = pedalar em pé, mais rápido e cansa.
+      const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ||
+        this.isSprintingToggle) && this.profile.stamina > 3;
+      if (throttle > 0.05 && sprinting) {
+        this.profile.stamina = Math.max(0, this.profile.stamina - dt * 9);
+      } else {
+        this.profile.stamina = Math.min(100, this.profile.stamina + dt * 7);
+      }
+      v.speed = bikeStepSpeed(v.speed, throttle, sprinting, dt);
+      if (Math.abs(v.speed) > 0.25) {
+        const dirSign = v.speed >= 0 ? 1 : -1;
+        v.yaw += steer * 1.85 * dirSign * Math.min(1, Math.abs(v.speed) / 4.5) * dt;
+      }
+      const bikeWater = waterAt(v.x, v.z);
+      if (bikeWater.surfaceY !== null && bikeWater.depth > 0.45) {
+        v.speed = THREE.MathUtils.damp(v.speed, 0, 2.2, dt); // água segura a bike
+      }
+      let nx = v.x + Math.sin(v.yaw) * v.speed * dt;
+      let nz = v.z + Math.cos(v.yaw) * v.speed * dt;
+      // Bike sobe calçada e entra em beco (degrau pequeno), parede não
+      if (!canStepTo(v.y, nx, nz, 0.85)) { nx = v.x; nz = v.z; v.speed *= 0.35; }
+      const resolved = resolveBuildingCollisions(nx, nz, 0.55, undefined, this.openDoorIds, v.y);
+      const circ = resolveCircleColliders(resolved.x, resolved.z, 0.5, v.y, collidersNear(resolved.x, resolved.z));
+      if ((resolved.collided || circ.collided) && Math.abs(v.speed) > 4.5) {
+        this.hurtPlayer(7, 'Você caiu da bicicleta', circ.x + Math.sin(v.yaw) * 3, circ.z + Math.cos(v.yaw) * 3);
+        this.showToast('🚲 Caiu da bicicleta! Devagar na parede');
+        v.speed *= 0.25;
+      } else if (resolved.collided || circ.collided) {
+        v.speed *= 0.55;
+      }
+      v.x = circ.x;
+      v.z = circ.z;
+      v.y = groundHeightAt(v.x, v.z);
+      const slope = terrainSlope(v.x, v.z);
+      v.pitch = THREE.MathUtils.damp(v.pitch,
+        THREE.MathUtils.clamp(-(slope.pitch * Math.cos(v.yaw) - slope.roll * Math.sin(v.yaw)), -0.4, 0.4), 7, dt);
+      // Inclina na curva igual ciclista; parado, pé no chão (sem tombar)
+      v.roll = THREE.MathUtils.damp(v.roll,
+        steer * Math.min(1, Math.abs(v.speed) / 9) * 0.34, 7, dt);
+      v.wheelAngle += (v.speed / 0.34) * dt;
+      for (const w of node.wheels) {
+        w.rotation.x = v.wheelAngle;
+        if (w.name.includes('front')) w.rotation.y = steer * 0.38;
+      }
+      // Pedivela + pernas girando juntos na cadência do esforço
+      const pedaling = throttle > 0.05 && v.speed > 0.2;
+      if (pedaling) this.pedalPhase += bikePedalCadence(v.speed) * dt;
+      if (node.pedals) node.pedals.rotation.x = this.pedalPhase;
+      this.playerActionState = 'pedalar';
+      // Cauã visível no selim, mãos no guidão
+      this.playerRig.group.visible = true;
+      this.playerRig.group.position.set(
+        v.x - Math.sin(v.yaw) * 0.05, v.y + 0.5, v.z - Math.cos(v.yaw) * 0.05);
+      this.playerRig.group.rotation.set(0, v.yaw, v.roll * 0.7, 'YXZ');
+      posePedalar(this.playerRig, this.pedalPhase, sprinting && pedaling);
     } else if (v.kind === 'lancha') {
       const w = waterAt(v.x, v.z);
       const onWater = w.surfaceY !== null && w.depth > 0.4;
@@ -9324,7 +9908,9 @@ export class GameEngine {
     for (const v of this.vehicles) {
       v.group.visible =
         v === this.currentVehicle ||
-        distance2D(this.playerX, this.playerZ, v.state.x, v.state.z) < 620;
+        v.state.kind === 'policia' ||
+        distance2D(this.playerX, this.playerZ, v.state.x, v.state.z) <
+          240 * this.drawRangeScale() + 40;
     }
     for (const node of this.npcs) {
       if (node.arrestControlled) continue;
@@ -9523,12 +10109,19 @@ export class GameEngine {
         const officerIndex = Math.abs([...n.id].reduce((a, c) => a + c.charCodeAt(0), 0)) % 4;
         const surroundAngle = this.playerYaw + Math.PI + (officerIndex - 1.5) * 0.72;
         const stopped = !this.currentVehicle && this.lastPlayerSpeed <= 1.15 && !this.isAiming;
-        const tx = stopped ? this.playerX + Math.sin(surroundAngle) * 5.2 : this.playerX;
-        const tz = stopped ? this.playerZ + Math.cos(surroundAngle) * 5.2 : this.playerZ;
+        // Cauã dentro de prédio: PM não atravessa parede — cerca a
+        // porta e espera ele sair (prisão/algema seguem iguais).
+        const doorWait = this.interiorLocation ? doorwayFor(this.interiorLocation) : null;
+        const tx = doorWait
+          ? doorWait.doorX + doorWait.outX * 3.2
+          : stopped ? this.playerX + Math.sin(surroundAngle) * 5.2 : this.playerX;
+        const tz = doorWait
+          ? doorWait.doorZ + doorWait.outZ * 3.2
+          : stopped ? this.playerZ + Math.cos(surroundAngle) * 5.2 : this.playerZ;
         const td = distance2D(n.x, n.z, tx, tz);
         n.yaw = Math.atan2(dx, dz);
         if (td > (stopped ? 0.7 : 2.0)) {
-          const spd = this.currentVehicle ? 7.0 : 6.25;
+          const spd = this.currentVehicle ? 7.0 : this.profile.wantedStars >= 3 ? 6.9 : 6.25;
           const moveYaw = Math.atan2(tx - n.x, tz - n.z);
           const res = resolveBuildingCollisions(
             n.x + Math.sin(moveYaw) * spd * dt,
@@ -9560,6 +10153,57 @@ export class GameEngine {
           node.policeShootCd = 0.7;
           this.hurtPlayer(8, 'Você foi derrubado pela polícia', n.x, n.z);
           this.showToast('🚔 Policial te derrubou! Para e rende-se [X]');
+        }
+      } else if (!n.fleeing && node.mode === 'rotina' && node.routine?.length) {
+        // ROTINA VIVA: calçada → porta (abre) → dentro (espera) →
+        // sai pela mesma porta → ponto de ônibus. Colisão igual à
+        // do jogador: parede não atravessa, só o vão da porta aberta.
+        const wp = node.routine[(node.routineIdx ?? 0) % node.routine.length];
+        node.routineDoorId = wp[3];
+        const wd = distance2D(n.x, n.z, wp[0], wp[1]);
+        if ((node.routineWait ?? 0) > 0) {
+          node.routineWait = (node.routineWait ?? 0) - dt;
+          n.actionState = wp[4] === 'sentado' ? 'sentado'
+            : wp[4] === 'celular' ? 'celular' : 'idle';
+          n.behavior = 'conversando';
+          if ((node.routineWait ?? 0) <= 0) {
+            node.routineIdx = ((node.routineIdx ?? 0) + 1) % node.routine.length;
+          }
+        } else if (wd < (wp[2] > 0 ? 1.7 : 0.85)) { // ponto de espera: chega perto basta
+          if (wp[2] > 0) {
+            node.routineWait = wp[2];
+            // Espera olhando pra rua/balcão, não pra parede
+            n.yaw = Math.atan2(this.playerX - n.x, this.playerZ - n.z);
+          } else {
+            node.routineIdx = ((node.routineIdx ?? 0) + 1) % node.routine.length;
+          }
+          n.actionState = 'idle';
+        } else {
+          const spd = 1.75;
+          const moveYaw = Math.atan2(wp[0] - n.x, wp[1] - n.z);
+          n.yaw = moveYaw;
+          const res = resolveBuildingCollisions(
+            n.x + Math.sin(moveYaw) * spd * dt,
+            n.z + Math.cos(moveYaw) * spd * dt,
+            0.45, undefined, this.openDoorIds, groundHeightAt(n.x, n.z));
+          const circ = resolveCircleColliders(res.x, res.z, 0.45,
+            groundHeightAt(res.x, res.z), collidersNear(res.x, res.z, 10));
+          n.x = circ.x;
+          n.z = circ.z;
+          n.walkPhase += spd * dt * 2.2;
+          npcMoving = true;
+          n.actionState = 'andar';
+          n.behavior = 'passeando';
+          // Encostou em poste/árvore e não anda: desvia e segue a rotina
+          const moved = distance2D(n.x, n.z, node.routineLastX ?? n.x, node.routineLastZ ?? n.z);
+          node.routineStuck = moved < 0.02 ? (node.routineStuck ?? 0) + dt : 0;
+          node.routineLastX = n.x;
+          node.routineLastZ = n.z;
+          if ((node.routineStuck ?? 0) > 1.6) {
+            node.routineStuck = 0;
+            n.x += Math.cos(moveYaw) * 1.1;
+            n.z -= Math.sin(moveYaw) * 1.1;
+          }
         }
       } else if (!n.fleeing && node.mode === 'favela_andando' && node.gangPatrol?.length) {
         // Morador andando pela favela (beco/escadaria/rua), pés no
@@ -10576,18 +11220,18 @@ export class GameEngine {
       isCrouching: this.isCrouching,
       isAiming: this.isAiming,
       isSprinting: this.isSprintingToggle,
-      radio: audioEngine.getRadioHudState(Boolean(this.currentVehicle)),
+      radio: audioEngine.getRadioHudState(Boolean(this.currentVehicle) && this.currentVehicle?.state.kind !== 'bicicleta'),
       clock: this.clockLabel(),
       weather: this.weather,
       weaponName: weaponDef(this.profile.currentWeapon ?? 'pistola').name,
       weaponId: this.profile.currentWeapon ?? 'pistola',
       weaponMag: this.magAmmo,
       respect: this.profile.respect ?? 0,
-      fuel: this.currentVehicle ? Math.round(this.currentVehicle.state.fuel ?? 100) : null,
-      vehicleHealth: this.currentVehicle ? Math.round(this.currentVehicle.state.health ?? 100) : null,
+      fuel: this.currentVehicle && this.currentVehicle.state.kind !== 'bicicleta' ? Math.round(this.currentVehicle.state.fuel ?? 100) : null,
+      vehicleHealth: this.currentVehicle && this.currentVehicle.state.kind !== 'bicicleta' ? Math.round(this.currentVehicle.state.health ?? 100) : null,
       swimming: this.swimming,
       breath: Math.round(this.breath),
-      houseAction: this.houseActionInfo(),
+      houseAction: this.currentVehicle?.state.kind === 'bicicleta' ? null : this.houseActionInfo(),
       ownedHouses: [...(this.profile.ownedHouses ?? [])],
       qualityMode: this.qualityMode,
       damageFlash: this.damageFlash,
@@ -10606,6 +11250,17 @@ export class GameEngine {
       prisonMessage: this.prisonMessage,
       arrests: this.profile.arrests ?? 0,
       deaths: this.profile.deaths ?? 0,
+      protagonistName: PROTAGONISTA.nome,
+      bairroName: bairroAt(mapX, mapZ)?.nome,
+      storyChoice: (() => {
+        const step = this.activeMission?.steps[this.activeMissionStepIndex];
+        if (!this.activeMission?.branch || step?.kind !== 'escolha') return null;
+        if (distance2D(mapX, mapZ, step.targetX, step.targetZ) > step.radius + 2) return null;
+        return {
+          prompt: this.activeMission.branch.prompt,
+          options: this.activeMission.branch.options.map((o) => ({ id: o.id, label: o.label })),
+        };
+      })(),
     });
   }
 

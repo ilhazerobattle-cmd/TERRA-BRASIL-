@@ -63,7 +63,8 @@ export type VehicleKind =
   | 'caminhao_lixo'
   | 'helicoptero'
   | 'aviao'
-  | 'lancha';
+  | 'lancha'
+  | 'bicicleta';
 
 export interface VehicleState {
   id: string;
@@ -172,10 +173,16 @@ export interface MissionStep {
   targetX: number;
   targetZ: number;
   radius: number;
-  kind: 'goto' | 'vehicle' | 'rob' | 'deliver' | 'fly';
+  kind: 'goto' | 'vehicle' | 'rob' | 'deliver' | 'fly' | 'interagir' | 'escolha';
   requiredVehicleKind?: VehicleKind;
   requiredLocationId?: string;
   targetY?: number;
+}
+
+export interface MissionBranchOption {
+  id: string;
+  label: string;
+  steps: MissionStep[];
 }
 
 export interface MissionDef {
@@ -184,7 +191,17 @@ export interface MissionDef {
   giver: string;
   description: string;
   rewardCash: number;
+  /** Respeito ganho ao concluir (história v3.0; missões antigas = 1). */
+  rewardRespect?: number;
+  /** Próxima missão encadeada (história v3.0). */
+  nextMissionId?: string;
   steps: MissionStep[];
+  /** Escolha no meio da missão (M1: aula ou baguncinha). */
+  branch?: {
+    stepId: string;
+    prompt: string;
+    options: MissionBranchOption[];
+  };
 }
 
 export interface BankTransaction { label: string; amount: number; at: string }
@@ -223,6 +240,8 @@ export interface PlayerProfile {
   prisonRemaining?: number;
   prisonBail?: number;
   prisonStars?: number;
+  /** v3.0 história do estudante SEJA: missão/etapa/escolha salvas. */
+  story?: { missionId: string; stepIndex: number; choice: string | null };
 }
 
 export interface JobProgress {
@@ -309,7 +328,8 @@ export type CharacterActionState =
   | 'algemado'
   | 'morto'
   | 'mancando'
-  | 'sentado_preso';
+  | 'sentado_preso'
+  | 'pedalar';
 
 export interface RadioStationDef {
   id: string;
@@ -476,4 +496,9 @@ export interface HUDStateSnapshot {
   prisonMessage?: string | null;
   arrests?: number;
   deaths?: number;
+  /** v3.0: escolha da história esperando decisão (botões no HUD). */
+  storyChoice?: { prompt: string; options: { id: string; label: string }[] } | null;
+  /** v3.0: nome do protagonista / bairro atual. */
+  protagonistName?: string;
+  bairroName?: string;
 }

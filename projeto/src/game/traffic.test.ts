@@ -17,6 +17,12 @@ test('carro estacionado só em vaga marcada, pista ou água (nunca calçada)', (
   let land = 0;
   for (const v of PARKED_VEHICLES) {
     if (v.spot === 'pista' || v.spot === 'agua') continue;
+    // Bicicleta encostada no bicicletário tem auditoria própria
+    // (historia.test.ts): fora de prédio e fora do meio da pista.
+    if (v.spot === 'bicicletario') {
+      assert.equal(v.kind, 'bicicleta', 'só bicicleta no bicicletário');
+      continue;
+    }
     land += 1;
     const pad = pads.get(v.spot);
     assert.ok(pad, `${v.id} sem pad de vaga`);
